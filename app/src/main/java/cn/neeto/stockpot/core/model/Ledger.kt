@@ -136,12 +136,28 @@ data class Project(
     val createdAt: String = "",
 )
 
+/**
+ * 余额改过一次的记录。账户余额是手填的，改完之后只看得见最后一个数，
+ * 想不起来「上次填的是多少」——尤其是填错一位小数点的时候。
+ * 只在 [Wallet] 里留最近几条，不参与任何统计。
+ */
+@Serializable
+@Immutable
+data class BalanceChange(
+    /** ISO 时间戳（`Fmt.stamp()`） */
+    val at: String = "",
+    /** 分，改之前 */
+    val from: Long = 0,
+    /** 分，改之后 */
+    val to: Long = 0,
+)
+
 @Serializable
 @Immutable
 data class Wallet(
     val id: String,
     val name: String,
-    /** debit | credit | cash | investment | pension | provident | medical | other */
+    /** debit | credit | cash | investment | fund | insurance | lending | deposit | pension | provident | medical | other */
     val kind: String = "debit",
     val institution: String = "",
     /** 分。信用卡把欠款记成负数，净资产就不用特判 */
@@ -152,6 +168,8 @@ data class Wallet(
     /** 记账时的账户候选里是否出现 */
     val selectable: Boolean = true,
     val updatedAt: String = "",
+    /** 余额（信用卡是待还）最近几次改动，新的在前，最多十来条 */
+    val history: List<BalanceChange> = emptyList(),
 )
 
 @Serializable

@@ -335,7 +335,7 @@ fun RefundScreen(
     if (confirmAuto) {
         PotConfirmSheet(
             title = "自动配对 $autoPreview 对？",
-            body = "只配「金额正好、日期最近且唯一」的那种，拿不准的留给你自己挑。配好之后退款行不再计入合计，钱只算一次。",
+            body = "只配「金额分毫不差、商户和账户都对得上、且只有一种可能」的那种，拿不准的留给你自己挑。配好之后退款行不再计入合计，钱只算一次。",
             confirmText = "自动配对",
             danger = false,
             onDismiss = { confirmAuto = false },

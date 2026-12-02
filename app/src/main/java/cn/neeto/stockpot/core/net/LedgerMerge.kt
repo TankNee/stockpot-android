@@ -40,10 +40,19 @@ object LedgerMerge {
 
         val entries = mergeEntries(base, other, deleted)
         val projects = mergeById(base.projects, other.projects, deleted, PROJECTS, id = { it.id })
+        // 余额记录只有手机端在记，桌面端读到会忽略、写回来就不见了。
+        // 所以云端那份没有记录时，把本机记的留着，别因为一次同步就清空。
+        val localHistory = local.wallets.associate { it.id to it.history }
         val wallets = mergeById(
             base.wallets, other.wallets, deleted, WALLETS,
             id = { it.id }, stamp = { it.updatedAt },
-        )
+        ).map { wallet ->
+            if (wallet.history.isNotEmpty()) {
+                wallet
+            } else {
+                localHistory[wallet.id]?.takeIf { it.isNotEmpty() }?.let { wallet.copy(history = it) } ?: wallet
+            }
+        }
         val imports = mergeById(
             base.imports, other.imports, deleted, IMPORTS,
             id = { it.id }, stamp = { it.importedAt },

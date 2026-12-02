@@ -577,4 +577,77 @@ class LedgerTest {
         val fixed = ledger.normalized()
         assertEquals(200.0, fixed.stockAccounts.single().entries["sh601899"]!!.shares, 0.0)
     }
+
+    // 导入时以前是「45 天内、余额够」就配，金额差一点也硬凑，结果消费总额被悄悄抹掉一块
+    @Test
+    fun `导入退款要求金额分毫不差并且是同一个商户`() {
+        val purchase = rows(
+            listOf("2026-11-01 10:00", "京东", "键盘", "支出", "300.00", "零钱", "支付成功", "W1"),
+        )
+        val bought = ImportEngine.apply(emptyLedger(), purchase, "a.xlsx").ledger
+
+        // 少退 50：以前会配到那笔 300 上，现在留给「待配退款」
+        val partial = rows(
+            listOf("2026-11-03 09:00", "京东", "键盘", "收入", "250.00", "零钱", "退款", "W2"),
+        )
+        assertEquals(0, ImportEngine.apply(bought, partial, "b.xlsx").refundsLinked)
+
+        // 金额正好，但不是同一家店：也不配
+        val otherShop = rows(
+            listOf("2026-11-03 09:00", "拼多多", "耳机", "收入", "300.00", "零钱", "退款", "W3"),
+        )
+        assertEquals(0, ImportEngine.apply(bought, otherShop, "c.xlsx").refundsLinked)
+
+        // 金额一致、商户一致、账户一致才配
+        val same = rows(
+            listOf("2026-11-03 09:00", "京东", "键盘", "收入", "300.00", "零钱", "退款", "W4"),
+        )
+        assertEquals(1, ImportEngine.apply(bought, same, "d.xlsx").refundsLinked)
+    }
+
+    @Test
+    fun `自动配对不看别的商户的等额退款`() {
+        val ledger = emptyLedger().copy(
+            entries = listOf(
+                Entry(
+                    id = "e1", date = "2026-11-01", kind = Kind.EXPENSE,
+                    amount = 3_800, counterparty = "星巴克", account = "招行",
+                ),
+                Entry(
+                    id = "r1", date = "2026-11-02", kind = Kind.INCOME,
+                    amount = 3_800, counterparty = "京东", account = "招行",
+                    category = "退款", excluded = true,
+                ),
+            ),
+        )
+        val (next, count) = LedgerOps.autoPairRefunds(ledger)
+        assertEquals(0, count)
+        assertEquals("", next.entries.first { it.id == "r1" }.refundLinkId)
+    }
+
+    @Test
+    fun `改账户余额会留下一条记录`() {
+        val added = LedgerOps.addWallet(
+            emptyList(),
+            Wallet(id = "", name = "招行储蓄卡", balance = 800_000),
+        ).single()
+        // 建账时填的余额也记一笔，之后能看到「一开始是多少」
+        assertEquals(listOf(0L to 800_000L), added.history.map { it.from to it.to })
+
+        val edited = LedgerOps.updateWallet(listOf(added), added.copy(balance = 850_000)).single()
+        assertEquals(2, edited.history.size)
+        assertEquals(800_000L, edited.history[0].from)
+        assertEquals(850_000L, edited.history[0].to)
+
+        // 只改名字不动余额，不该多出一条
+        val renamed = LedgerOps.updateWallet(listOf(edited), edited.copy(name = "工资卡")).single()
+        assertEquals(2, renamed.history.size)
+        assertEquals("工资卡", renamed.name)
+
+        // 记录留最近 12 条，再改也不会无限长
+        var long = renamed
+        repeat(30) { long = LedgerOps.updateWallet(listOf(long), long.copy(balance = long.balance + 100)).single() }
+        assertEquals(LedgerOps.HISTORY_LIMIT, long.history.size)
+        assertEquals(long.balance, long.history[0].to)
+    }
 }

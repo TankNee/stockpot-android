@@ -66,6 +66,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -258,6 +259,13 @@ fun PotRoot(
     // 账户编辑的草稿：放在这里，去「选择类型」转一圈回来还能接着填
     var walletDraft by remember { mutableStateOf<Wallet?>(null) }
     var walletIsNew by remember { mutableStateOf(true) }
+    // 每打开一次表单就换一个号。页面状态是按路由存的（SaveableStateProvider），
+    // 同一个 "wallet-edit" 会把上一次的表单原样还回来——新账户 id 都是空串、
+    // 键也一样，于是上一次输的账户名就跟着进了这一次的表单。
+    // 号变了，存状态的桶也就换了，新开一张表一定是干净的。
+    var walletDraftSeq by remember { mutableIntStateOf(0) }
+    /** 账户流程是从哪一页打开的，存/删之后回到那儿 */
+    var walletRoot by remember { mutableStateOf<String?>(null) }
 
     var editorOpen by remember { mutableStateOf(false) }
     var editorEntry by remember { mutableStateOf<Entry?>(null) }
@@ -402,6 +410,10 @@ fun PotRoot(
     /** 传 null 是新增账户（先挑类型），传账户是编辑。 */
     fun openWallet(wallet: Wallet?) {
         walletIsNew = wallet == null
+        walletDraftSeq++
+        // 记住是从哪一页进来的：新增要走「选类型 → 填表」两层，
+        // 存完该回到资产页，而不是退回那张选择类型的列表上。
+        walletRoot = route
         if (wallet == null) {
             walletDraft = Wallet(id = "", name = "", kind = "debit")
             openOverlay(ROUTE_WALLET_KIND)
@@ -409,6 +421,18 @@ fun PotRoot(
             walletDraft = wallet
             openOverlay(ROUTE_WALLET_EDIT)
         }
+    }
+
+    /** 账户流程收尾：不管中间走了几层（选类型 / 改类型），都回到进来时那一页。 */
+    fun closeWalletFlow() {
+        val root = walletRoot
+        if (root != null) {
+            route = root
+            parentRoute = null
+        } else {
+            popOverlay()
+        }
+        walletRoot = null
     }
 
     val trail = remember(tabTrail) { decodeTrail(tabTrail) }
@@ -567,7 +591,13 @@ fun PotRoot(
                         ) { current ->
                             // 页面切换记一笔：闪退后能看出是从哪一页崩的
                             LaunchedEffect(current) { Diag.step("route", current) }
-                            stateHolder.SaveableStateProvider(current) {
+                            // 账户表单每次打开都用自己的桶，见 walletDraftSeq 的说明
+                            val stateKey = if (current == ROUTE_WALLET_EDIT) {
+                                "$current#${walletDraftSeq}"
+                            } else {
+                                current
+                            }
+                            stateHolder.SaveableStateProvider(stateKey) {
                                 // 叠加页自己带返回头（EditorBar 那种），顶栏让位。
                                 // 但顶栏只塌到状态栏那一条线为止，正好替叠加页占住状态栏的高度，
                                 // 所以这里不用再补 statusBarsPadding——转场里内容也就不会先窜上去再落回来。
@@ -757,12 +787,12 @@ fun PotRoot(
                                         onSave = { updated ->
                                             if (walletIsNew) vm.addWallet(updated) else vm.updateWallet(updated)
                                             toast = if (walletIsNew) "账户已添加" else "账户已更新"
-                                            popOverlay()
+                                            closeWalletFlow()
                                         },
                                         onDelete = { wallet ->
                                             vm.deleteWallet(wallet.id)
                                             toast = "账户已删除"
-                                            popOverlay()
+                                            closeWalletFlow()
                                         },
                                     )
 

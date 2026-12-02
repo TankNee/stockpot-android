@@ -1,5 +1,6 @@
 package cn.neeto.stockpot.core.net
 
+import cn.neeto.stockpot.core.model.BalanceChange
 import cn.neeto.stockpot.core.model.CategoryDef
 import cn.neeto.stockpot.core.model.Entry
 import cn.neeto.stockpot.core.model.Ledger
@@ -236,5 +237,26 @@ class LedgerMergeTest {
             deleted = emptyMap(),
         )
         assertEquals(1, merged.rules.size)
+    }
+
+    // 桌面端不认识 history，从它那边同步回来的账户会把记录擦掉；合并时补回本机那份
+    @Test
+    fun `云端账户没有余额记录时保留本机记的`() {
+        val local = Ledger(
+            wallets = listOf(
+                Wallet(
+                    id = "w1", name = "招行", balance = 850_000, updatedAt = "2026-12-01T10:00:00Z",
+                    history = listOf(BalanceChange(at = "2026-12-01T10:00:00Z", from = 800_000, to = 850_000)),
+                ),
+            ),
+        )
+        val remote = Ledger(
+            wallets = listOf(Wallet(id = "w1", name = "招行", balance = 860_000, updatedAt = "2026-12-02T10:00:00Z")),
+        )
+        val merged = LedgerMerge.merge(local, remote, preferRemote = true, deleted = emptyMap())
+        val wallet = merged.wallets.single()
+        // 余额以更新的云端为准，记录还是本机那条
+        assertEquals(860_000L, wallet.balance)
+        assertEquals(1, wallet.history.size)
     }
 }

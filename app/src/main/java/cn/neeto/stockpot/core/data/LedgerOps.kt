@@ -1,5 +1,6 @@
 package cn.neeto.stockpot.core.data
 
+import cn.neeto.stockpot.core.model.BalanceChange
 import cn.neeto.stockpot.core.model.CategoryDef
 import cn.neeto.stockpot.core.model.Entry
 import cn.neeto.stockpot.core.model.Holding
@@ -36,6 +37,9 @@ data class EntryInput(
  * 存储层只负责把它落盘，测试可以直接断言结果。
  */
 object LedgerOps {
+
+    /** 账户余额只留最近这么多条改动：再往前翻没人看，还占同步体积。 */
+    const val HISTORY_LIMIT = 12
 
     /** 分类 / 对方 / 备注里出现这些词，就算一笔退款。 */
     private val REFUND_WORDS = listOf("退款", "退货", "退回", "退还", "返现", "补偿")
@@ -367,10 +371,13 @@ object LedgerOps {
     }
 
     /**
-     * 一键配对：只认「金额正好、日期最近且唯一」的那种，拿不准的留给人挑。
+     * 一键配对：只认「金额正好、商户和账户都对得上、日期最近且唯一」的那种，
+     * 拿不准的留给人挑。
      *
      * 同一笔支出可能被退好几次，一笔一笔往账本里叠，剩下的余额不够就跳过；
      * 退款比余额还大也不自动配——那是要人来判断的账。
+     * 以前这里只看金额，一笔 38 块的退款和一笔 38 块的午饭也能配上，
+     * 结果「消费总额」莫名其妙少了一块，所以现在加了商户 / 账户的一致性。
      */
     fun autoPairRefunds(ledger: Ledger, maxDays: Long = 120): Pair<Ledger, Int> {
         var next = ledger
@@ -380,6 +387,8 @@ object LedgerOps {
             // 只认分毫不差的：差一点的留给人在挑对面那页看
             val candidates = refundCandidates(next, refund, limit = 8, match = RefundMatch.Exact)
                 .filter { distance(it.date, refund.date) <= maxDays }
+                .filter { sameCounterparty(it.counterparty, refund.counterparty) }
+                .filter { sameAccount(it.account, refund.account) }
             // 只有一个候选才动手；两个都能对上说明这笔账得人看
             val target = candidates.singleOrNull() ?: continue
             if (next.entries.firstOrNull { it.id == refund.id }?.refundLinkId?.isNotEmpty() == true) continue
@@ -387,6 +396,22 @@ object LedgerOps {
             linked++
         }
         return if (linked == 0) ledger to 0 else next to linked
+    }
+
+    /** 两边都写了商户时，要求一个名字完整出现在另一个里面（「京东」/「京东商城」）。 */
+    private fun sameCounterparty(a: String, b: String): Boolean {
+        val left = a.trim().lowercase()
+        val right = b.trim().lowercase()
+        if (left.isEmpty() || right.isEmpty()) return true
+        return left.contains(right) || right.contains(left)
+    }
+
+    /** 两边都写了账户就必须一模一样；有一边没写就不拿它当证据。 */
+    private fun sameAccount(a: String, b: String): Boolean {
+        val left = a.trim()
+        val right = b.trim()
+        if (left.isEmpty() || right.isEmpty()) return true
+        return left == right
     }
 
     /** 两个 `YYYY-MM-DD` 差多少天；解析不了就排到最后。 */
@@ -592,17 +617,41 @@ object LedgerOps {
     fun addWallet(wallets: List<Wallet>, draft: Wallet): List<Wallet> {
         val clean = draft.name.trim()
         if (clean.isEmpty()) return wallets
+        // 建账时填的余额也记一笔，之后翻记录能看到「一开始是 8,000」
+        val opening = if (draft.balance == 0L) {
+            emptyList()
+        } else {
+            listOf(BalanceChange(at = Fmt.stamp(), from = 0, to = draft.balance))
+        }
         return wallets + draft.copy(
             id = if (draft.id.isEmpty()) newId("wlt") else draft.id,
             name = clean,
             institution = draft.institution.trim(),
             note = draft.note.trim(),
             updatedAt = Fmt.stamp(),
+            history = (opening + draft.history).take(HISTORY_LIMIT),
         )
     }
 
-    fun updateWallet(wallets: List<Wallet>, wallet: Wallet): List<Wallet> =
-        wallets.map { if (it.id == wallet.id) wallet.copy(updatedAt = Fmt.stamp()) else it }
+    /**
+     * 改账户。余额（信用卡是待还）变了就往 [Wallet.history] 里压一条，
+     * 其它字段改写不产生记录——改个名字不该在余额记录里留痕。
+     */
+    fun updateWallet(wallets: List<Wallet>, wallet: Wallet): List<Wallet> {
+        val stamp = Fmt.stamp()
+        return wallets.map { old ->
+            if (old.id != wallet.id) return@map old
+            val history = if (old.balance == wallet.balance) {
+                wallet.history
+            } else {
+                // 不做去重：Windows 上连续两次 Instant.now() 可能落在同一毫秒，
+                // 按时间去重会把真的改动吞掉
+                (listOf(BalanceChange(at = stamp, from = old.balance, to = wallet.balance)) + wallet.history)
+                    .take(HISTORY_LIMIT)
+            }
+            wallet.copy(updatedAt = stamp, history = history)
+        }
+    }
 
     fun deleteWallet(wallets: List<Wallet>, id: String): List<Wallet> = wallets.filterNot { it.id == id }
 

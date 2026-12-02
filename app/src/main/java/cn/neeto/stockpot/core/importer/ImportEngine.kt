@@ -298,26 +298,46 @@ object ImportEngine {
         )
     }
 
+    /**
+     * 导入时给退款行找原消费。
+     *
+     * 以前是「同一平台、45 天内、余额够」就取最接近的一笔，金额差一点也照配——
+     * 于是「时间差不多、金额差不多」的两笔账被硬凑成一对，钱算错了，还看不出来。
+     * 现在只认同时满足这四条的唯一一笔，宁可留在「待配退款」里等人挑：
+     * 1. 剩下没退的金额跟这笔退款分毫不差；
+     * 2. 消费发生在退款之前、45 天以内；
+     * 3. 商户对得上（两边都写了、且不是同一个就不算）；
+     * 4. 账户对得上（两边都写了账户就必须一致）。
+     * 有两条以上都对得上，说明账单本身分不清，交给人工。
+     */
     private fun findRefundTarget(entries: List<Entry>, source: String, refund: ParsedRow): Entry? {
         val refundDate = runCatching { LocalDate.parse(refund.date) }.getOrNull() ?: return null
-        var best: Entry? = null
-        var bestExact = Int.MAX_VALUE
-        var bestGap = Long.MAX_VALUE
-        for (entry in entries) {
-            if (entry.source != source || entry.kind != Kind.EXPENSE || entry.excluded) continue
-            val remaining = entry.amount - entry.refundedAmount
-            if (remaining < refund.amount || remaining <= 0) continue
-            val entryDate = runCatching { LocalDate.parse(entry.date) }.getOrNull() ?: continue
+        val matches = entries.filter { entry ->
+            if (entry.source != source || entry.kind != Kind.EXPENSE || entry.excluded) return@filter false
+            if (entry.amount - entry.refundedAmount != refund.amount) return@filter false
+            if (!sameMerchant(refund.counterparty, entry.counterparty)) return@filter false
+            if (!sameAccount(refund.account, entry.account)) return@filter false
+            val entryDate = runCatching { LocalDate.parse(entry.date) }.getOrNull() ?: return@filter false
             val days = java.time.temporal.ChronoUnit.DAYS.between(entryDate, refundDate)
-            if (days < 0 || days > 45) continue
-            val exact = if (remaining == refund.amount) 0 else 1
-            if (exact < bestExact || (exact == bestExact && days < bestGap)) {
-                best = entry
-                bestExact = exact
-                bestGap = days
-            }
+            days in 0..45
         }
-        return best
+        return matches.singleOrNull()
+    }
+
+    /** 两边都写了商户时，要求一个名字完整出现在另一个里面（「京东」/「京东商城」）。 */
+    private fun sameMerchant(a: String, b: String): Boolean {
+        val left = a.trim().lowercase()
+        val right = b.trim().lowercase()
+        if (left.isEmpty() || right.isEmpty()) return true
+        return left.contains(right) || right.contains(left)
+    }
+
+    /** 两边都写了账户就必须一模一样；有一边没写就不拿它当证据。 */
+    private fun sameAccount(a: String, b: String): Boolean {
+        val left = a.trim()
+        val right = b.trim()
+        if (left.isEmpty() || right.isEmpty()) return true
+        return left == right
     }
 
     /**

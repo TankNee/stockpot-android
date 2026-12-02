@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.neeto.stockpot.core.data.Fmt
+import cn.neeto.stockpot.core.model.BalanceChange
 import cn.neeto.stockpot.core.model.Ledger
 import cn.neeto.stockpot.core.model.Wallet
 import cn.neeto.stockpot.ui.components.PotPillButton
@@ -68,12 +69,22 @@ import cn.neeto.stockpot.ui.components.overlayBottomPadding
 import cn.neeto.stockpot.ui.theme.LocalPotColors
 import cn.neeto.stockpot.ui.theme.PotCardShape
 
-/** 内置类型：顺序决定分组与选择页的顺序，`credit` 单独当负债看。 */
+/**
+ * 内置类型：顺序决定分组与选择页的顺序，`credit` 单独当负债看。
+ *
+ * 投资 / 基金分开：一个是券商里买的，一个是银行、平台上申购的，对账时常常要看两边。
+ * 借出（借给别人的钱）、押金（房租押金、保证金）、保险（保单现金价值）也都是钱换了个地方躺着，
+ * 记进来净资产才是真的。
+ */
 val walletKinds: List<Pair<String, String>> = listOf(
     "debit" to "储蓄卡",
     "cash" to "现金 / 零钱",
     "credit" to "信用卡",
     "investment" to "投资",
+    "fund" to "基金",
+    "insurance" to "保险",
+    "lending" to "借出",
+    "deposit" to "押金",
     "pension" to "养老",
     "provident" to "公积金",
     "medical" to "医保",
@@ -101,6 +112,10 @@ fun inferWalletKind(name: String): String {
         listOf("公积金").any { n.contains(it) } -> "provident"
         listOf("医保", "社保").any { n.contains(it) } -> "medical"
         listOf("养老", "年金").any { n.contains(it) } -> "pension"
+        listOf("保险", "保单", "重疾", "寿险").any { n.contains(it) } -> "insurance"
+        listOf("押金", "保证金", "定金").any { n.contains(it) } -> "deposit"
+        listOf("借出", "外借", "欠条", "借款给").any { n.contains(it) } -> "lending"
+        listOf("基金").any { n.contains(it) } -> "fund"
         listOf("证券", "股票", "基金", "理财", "投资", "余额宝", "零钱通", "余利宝").any { n.contains(it) } -> "investment"
         listOf("支付宝", "微信", "零钱", "现金", "钱包", "qq").any { n.contains(it) } -> "cash"
         else -> "debit"
@@ -112,6 +127,10 @@ private fun walletKindEmoji(kind: String): String = when (kind) {
     "cash" -> "👛"
     "credit" -> "💳"
     "investment" -> "📈"
+    "fund" -> "📊"
+    "insurance" -> "🛡️"
+    "lending" -> "🤝"
+    "deposit" -> "🔒"
     "pension" -> "🧾"
     "provident" -> "🏠"
     "medical" -> "🏥"
@@ -506,6 +525,11 @@ fun WalletEditorScreen(
                 )
             }
 
+            // 余额是手填的，改完就只剩最后一个数。翻一下改过几次，填错小数点的时候能当场发现
+            if (!isNew && wallet.history.isNotEmpty()) {
+                BalanceHistoryCard(wallet = wallet, isCredit = isCredit)
+            }
+
             PotCard(padding = PaddingValues(0.dp)) {
                 SwitchRow(
                     label = "记账时可被选择",
@@ -543,8 +567,82 @@ fun WalletEditorScreen(
     }
 }
 
-/** 子页面顶栏：返回箭头 + 标题，右侧是可选的圆形确认。股票页也用它。 */
+/**
+ * 余额改动记录。
+ *
+ * 账户余额全靠自己填，改完页面上只剩最后一个数：上个月填的是 8,000 还是 80,000，
+ * 想不起来也查不到。这里把最近几次「从多少改到多少」摊开，填错一位数当场就能看出来。
+ * 只记余额，改名、改备注这种不往这里塞。
+ */
 @Composable
+private fun BalanceHistoryCard(wallet: Wallet, isCredit: Boolean) {
+    val colors = LocalPotColors.current
+    val rows = wallet.history.take(6)
+    PotCard(padding = PaddingValues(0.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 14.dp, top = 13.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "余额记录",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.ink3,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                "共 ${wallet.history.size} 次",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.ink3,
+            )
+        }
+        rows.forEachIndexed { index, change ->
+            BalanceChangeRow(change = change, isCredit = isCredit)
+            if (index < rows.lastIndex) RowDivider()
+        }
+        Text(
+            text = "只记余额本身，和流水里的账目无关。",
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.ink3,
+            lineHeight = 16.sp,
+            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 12.dp),
+        )
+    }
+}
+
+@Composable
+private fun BalanceChangeRow(change: BalanceChange, isCredit: Boolean) {
+    val colors = LocalPotColors.current
+    // 信用卡账上存负数，给人看的时候翻成正的「待还」
+    fun shown(cents: Long): String =
+        Fmt.yuan(if (isCredit) kotlin.math.abs(cents) else cents)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = (if (isCredit) "待还 " else "") + "${shown(change.from)} → ${shown(change.to)}",
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.ink,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = Fmt.stampLabel(change.at),
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.ink3,
+            maxLines = 1,
+        )
+    }
+}
+
+/** 子页面顶栏：返回箭头 + 标题，右侧是可选的圆形确认。股票页也用它。 */@Composable
 internal fun EditorBar(
     title: String,
     onBack: () -> Unit,

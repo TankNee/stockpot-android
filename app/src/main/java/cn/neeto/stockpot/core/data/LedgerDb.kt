@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import cn.neeto.stockpot.core.model.BalanceChange
 import cn.neeto.stockpot.core.model.CategoryDef
 import cn.neeto.stockpot.core.model.Entry
 import cn.neeto.stockpot.core.model.Holding
@@ -15,6 +16,8 @@ import cn.neeto.stockpot.core.model.Rule
 import cn.neeto.stockpot.core.model.Stock
 import cn.neeto.stockpot.core.model.StockAccount
 import cn.neeto.stockpot.core.model.Wallet
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
 
 /**
  * 账本落在 SQLite 里。
@@ -98,7 +101,8 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
                 note TEXT NOT NULL,
                 count_in_assets INTEGER NOT NULL,
                 selectable INTEGER NOT NULL,
-                updated_at TEXT NOT NULL
+                updated_at TEXT NOT NULL,
+                history TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent(),
         )
@@ -148,11 +152,15 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
      * 读的时候会被读成整数。SQLite 是动态类型，旧库那一列照样能存 REAL，不用 ALTER，
      * 只把 `cursor.long` 换成 `getDouble` 就够。
      * 第 3 版：券商账户多了 cash（账户里的现金），旧库补一列，默认 0。
+     * 第 4 版：账户多了 history（余额改动记录），存 JSON 串，旧库补一列空的。
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         // v1 -> v2 只改了 shares 的读取方式，旧数据不用搬
         if (oldVersion < 3) {
             db.execSQL("ALTER TABLE stock_accounts ADD COLUMN cash INTEGER NOT NULL DEFAULT 0")
+        }
+        if (oldVersion < 4) {
+            db.execSQL("ALTER TABLE wallets ADD COLUMN history TEXT NOT NULL DEFAULT ''")
         }
     }
 
@@ -218,6 +226,7 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
                                 countInAssets = cursor.bool("count_in_assets"),
                                 selectable = cursor.bool("selectable"),
                                 updatedAt = cursor.text("updated_at"),
+                                history = parseHistory(cursor.text("history")),
                             ),
                         )
                     }
@@ -559,6 +568,7 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
                 put("count_in_assets", if (wallet.countInAssets) 1 else 0)
                 put("selectable", if (wallet.selectable) 1 else 0)
                 put("updated_at", wallet.updatedAt)
+                put("history", historyJson(wallet.history))
             },
             SQLiteDatabase.CONFLICT_REPLACE,
         )
@@ -641,6 +651,15 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
     private fun Cursor.int(column: String): Int = getInt(getColumnIndexOrThrow(column))
     private fun Cursor.bool(column: String): Boolean = getInt(getColumnIndexOrThrow(column)) != 0
 
+    /** 余额记录是个小列表，塞一列 JSON 比单开一张表省事；读坏了就当没有，别让整个账户打不开。 */
+    private fun historyJson(history: List<BalanceChange>): String =
+        if (history.isEmpty()) "" else json.encodeToString(historySerializer, history)
+
+    private fun parseHistory(raw: String): List<BalanceChange> {
+        if (raw.isEmpty()) return emptyList()
+        return runCatching { json.decodeFromString(historySerializer, raw) }.getOrDefault(emptyList())
+    }
+
     private fun Cursor.toEntry(): Entry = Entry(
         id = text("id"),
         date = text("date"),
@@ -666,7 +685,10 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
     companion object {
         /** 应用私有目录下的文件，`getDatabasePath` 拼出完整路径。 */
         const val NAME = "ledger.db"
-        const val VERSION = 3
+        const val VERSION = 4
+
+        private val json = Json { ignoreUnknownKeys = true }
+        private val historySerializer = ListSerializer(BalanceChange.serializer())
 
         private val TABLES = listOf(
             "entries",

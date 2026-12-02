@@ -468,11 +468,12 @@ fun StockAccountScreen(
                     )
                     Spacer(Modifier.height(12.dp))
                     Row(Modifier.fillMaxWidth()) {
-                        // 这一格点开能改：券商账户里的现金跟持仓一样要自己维护
+                        // 这一格点开能改：券商账户里的现金跟持仓一样要自己维护。
+                        // 以前这上面套了个 10dp 圆角的 clip 圈水波纹，圆角正好从
+                        // 「现」字的左上角切过去，一笔被啃掉一截。留着点击区域、不裁内容。
                         Column(
                             Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
                                 .clickable { cashEditing = true },
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
