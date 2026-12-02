@@ -114,6 +114,29 @@ class StockTest {
     }
 
     @Test
+    fun `账户现金算进总值，但不影响持仓盈亏`() {
+        val stock = Stock(id = "sh600396", code = "600396", name = "华电辽能")
+        val quotes = mapOf("sh600396" to Quote(id = "sh600396", priceE4 = 34_200, prevCloseE4 = 34_000))
+        val account = StockAccount(
+            id = "a1",
+            name = "华泰",
+            entries = mapOf("sh600396" to Holding(costE4 = 30_000, shares = 1_000.0)),
+            cash = 125_000L,
+        )
+        val one = StockMath.forAccount(account, mapOf(stock.id to stock), quotes)
+        assertEquals(342_000L, one.marketValue)
+        assertEquals(125_000L, one.cash)
+        assertEquals(467_000L, one.total)
+        // 现金不参与盈亏，也不多算一个持仓
+        assertEquals(42_000L, one.pnl)
+        assertEquals(1, one.holdingCount)
+
+        val all = StockMath.totals(listOf(account), listOf(stock), quotes)
+        assertEquals(467_000L, all.total)
+        assertEquals(125_000L, all.cash)
+    }
+
+    @Test
     fun `分时接口解析出时间和价格`() {
         val body = """
             {"code":0,"msg":"","data":{"sh600396":{"data":{"data":[

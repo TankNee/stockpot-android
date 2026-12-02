@@ -407,6 +407,19 @@ class PotViewModel(app: Application) : AndroidViewModel(app) {
         ledger.copy(stocks = LedgerOps.pruneStocks(ledger.stocks, accounts), stockAccounts = accounts)
     }
 
+    /** 账户里还没买股票的现金。改这个不算持仓变动，只动账户本身。 */
+    fun setAccountCash(accountId: String, cash: Long) = store.update { ledger ->
+        ledger.copy(
+            stockAccounts = ledger.stockAccounts.map { account ->
+                if (account.id == accountId) {
+                    account.copy(cash = cash.coerceAtLeast(0), updatedAt = Fmt.stamp())
+                } else {
+                    account
+                }
+            },
+        )
+    }
+
     /* ------------------------------ 分时 / 日 K ------------------------------ */
 
     private val _candles = MutableStateFlow<Map<String, List<Candle>>>(emptyMap())

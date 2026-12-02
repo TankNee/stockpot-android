@@ -124,6 +124,7 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
                 id TEXT PRIMARY KEY NOT NULL,
                 name TEXT NOT NULL,
                 note TEXT NOT NULL,
+                cash INTEGER NOT NULL DEFAULT 0,
                 updated_at TEXT NOT NULL
             )
             """.trimIndent(),
@@ -143,13 +144,16 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
     }
 
     /**
-     * 目前是第 2 版：第 1 版 holdings.shares 声明成 INTEGER，
-     * 场外基金的份额是小数（1234.56 份），读的时候会被告成整数。
-     * SQLite 是动态类型，旧库那一列照样能存 REAL，不用 ALTER，
+     * 第 2 版：holdings.shares 以前声明成 INTEGER，场外基金的份额是小数（1234.56 份），
+     * 读的时候会被读成整数。SQLite 是动态类型，旧库那一列照样能存 REAL，不用 ALTER，
      * 只把 `cursor.long` 换成 `getDouble` 就够。
+     * 第 3 版：券商账户多了 cash（账户里的现金），旧库补一列，默认 0。
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         // v1 -> v2 只改了 shares 的读取方式，旧数据不用搬
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE stock_accounts ADD COLUMN cash INTEGER NOT NULL DEFAULT 0")
+        }
     }
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -277,6 +281,7 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
                             StockAccount(
                                 id = cursor.text("id"),
                                 name = cursor.text("name"),
+                                cash = cursor.long("cash"),
                                 note = cursor.text("note"),
                                 updatedAt = cursor.text("updated_at"),
                             ),
@@ -599,6 +604,7 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
                 put("id", account.id)
                 put("name", account.name)
                 put("note", account.note)
+                put("cash", account.cash)
                 put("updated_at", account.updatedAt)
             },
             SQLiteDatabase.CONFLICT_REPLACE,
@@ -660,7 +666,7 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
     companion object {
         /** 应用私有目录下的文件，`getDatabasePath` 拼出完整路径。 */
         const val NAME = "ledger.db"
-        const val VERSION = 2
+        const val VERSION = 3
 
         private val TABLES = listOf(
             "entries",

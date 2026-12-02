@@ -46,6 +46,11 @@ data class StockAccount(
     val name: String,
     /** stockId -> 持仓 */
     val entries: Map<String, Holding> = emptyMap(),
+    /**
+     * 账户里的现金余额（分）：还没买成股票、躺在券商账户里的钱。
+     * 市值 + 这笔钱才是这个账户真正值多少，光看持仓会少算一块。
+     */
+    val cash: Long = 0,
     val note: String = "",
     val updatedAt: String = "",
 ) {

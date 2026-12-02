@@ -598,7 +598,7 @@ fun PotRoot(
                                         },
                                         refreshing = refreshing,
                                         onRefresh = { vm.pullRefresh { toast = it } },
-                                        stockValue = stockTotals.marketValue,
+                                        stockValue = stockTotals.total,
                                         stockPnl = stockTotals.pnl,
                                         stockDayPnl = stockTotals.dayPnl,
                                         stockAccountCount = ledger.stockAccounts.size,
@@ -623,7 +623,7 @@ fun PotRoot(
                                     current == "assets" -> AssetsScreen(
                                         ledger = ledger,
                                         phase = phase,
-                                        stockValue = stockTotals.marketValue,
+                                        stockValue = stockTotals.total,
                                         stockPnl = stockTotals.pnl,
                                         stockAccountCount = ledger.stockAccounts.size,
                                         onOpenStocks = { openOverlay(ROUTE_STOCKS) },
@@ -806,6 +806,9 @@ fun PotRoot(
                                                 it.id == current.removePrefix(STOCK_ACC_PREFIX)
                                             }
                                             if (target != null) vm.renameStockAccount(target.copy(name = name))
+                                        },
+                                        onSetCash = {
+                                            vm.setAccountCash(current.removePrefix(STOCK_ACC_PREFIX), it)
                                         },
                                         onDelete = {
                                             vm.deleteStockAccount(current.removePrefix(STOCK_ACC_PREFIX))

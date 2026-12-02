@@ -188,14 +188,22 @@ fun StocksScreen(
         ) {
             item(key = "hero") {
                 PotCard(padding = PaddingValues(18.dp)) {
-                    Text("股票市值", style = MaterialTheme.typography.labelSmall, color = colors.ink3)
+                    Text("股票总值", style = MaterialTheme.typography.labelSmall, color = colors.ink3)
                     Spacer(Modifier.height(5.dp))
                     Text(
-                        Fmt.yuan(totals.marketValue),
+                        Fmt.yuan(totals.total),
                         style = MoneyStyle.copy(fontSize = 30.sp, fontWeight = FontWeight.SemiBold),
                         color = colors.ink,
                         maxLines = 1,
                     )
+                    if (totals.cash > 0) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "持仓 ${Fmt.yuan(totals.marketValue)} · 现金 ${Fmt.yuan(totals.cash)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.ink3,
+                        )
+                    }
                     Spacer(Modifier.height(10.dp))
                     Row(Modifier.fillMaxWidth()) {
                         Column(Modifier.weight(1f)) {
@@ -313,14 +321,15 @@ fun StocksScreen(
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    "${one.holdingCount} 个持仓",
+                                    "${one.holdingCount} 个持仓" +
+                                        if (one.cash > 0) " · 现金 ${Fmt.yuan(one.cash)}" else "",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = colors.ink3,
                                 )
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(
-                                    Fmt.yuan(one.marketValue),
+                                    Fmt.yuan(one.total),
                                     style = MoneyStyle.copy(fontSize = 16.sp),
                                     color = colors.ink,
                                     maxLines = 1,
@@ -395,6 +404,7 @@ fun StockAccountScreen(
     onRefresh: () -> Unit,
     onOpenHolding: (String?) -> Unit,
     onRename: (String) -> Unit,
+    onSetCash: (Long) -> Unit,
     onDelete: () -> Unit,
     onOpenStock: (String) -> Unit,
     onLoadDaily: () -> Unit,
@@ -403,6 +413,7 @@ fun StockAccountScreen(
     val haptics = rememberHaptics()
     val account = ledger.stockAccounts.firstOrNull { it.id == accountId }
     var renaming by remember { mutableStateOf(false) }
+    var cashEditing by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var span by rememberSaveable { mutableStateOf("1m") }
 
@@ -447,14 +458,52 @@ fun StockAccountScreen(
         ) {
             item(key = "hero") {
                 PotCard {
-                    Text("市值", style = MaterialTheme.typography.labelSmall, color = colors.ink3)
+                    Text("账户总值", style = MaterialTheme.typography.labelSmall, color = colors.ink3)
                     Spacer(Modifier.height(5.dp))
                     Text(
-                        Fmt.yuan(totals.marketValue),
+                        Fmt.yuan(totals.total),
                         style = MoneyStyle.copy(fontSize = 26.sp, fontWeight = FontWeight.SemiBold),
                         color = colors.ink,
                         maxLines = 1,
                     )
+                    Spacer(Modifier.height(12.dp))
+                    Row(Modifier.fillMaxWidth()) {
+                        // 这一格点开能改：券商账户里的现金跟持仓一样要自己维护
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { cashEditing = true },
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("现金余额", style = MaterialTheme.typography.labelSmall, color = colors.ink3)
+                                Spacer(Modifier.width(3.dp))
+                                Icon(
+                                    Icons.Outlined.Edit,
+                                    contentDescription = "改现金余额",
+                                    tint = colors.ink3,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                Fmt.yuan(totals.cash),
+                                style = MoneyStyle.copy(fontSize = 15.sp),
+                                color = colors.ink2,
+                                maxLines = 1,
+                            )
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text("持仓市值", style = MaterialTheme.typography.labelSmall, color = colors.ink3)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                Fmt.yuan(totals.marketValue),
+                                style = MoneyStyle.copy(fontSize = 15.sp),
+                                color = colors.ink2,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(12.dp))
                     Row(Modifier.fillMaxWidth()) {
                         Column(Modifier.weight(1f)) {
@@ -616,6 +665,18 @@ fun StockAccountScreen(
             onConfirm = {
                 renaming = false
                 onRename(it)
+            },
+        )
+    }
+
+    if (cashEditing) {
+        CashSheet(
+            accountName = account.name,
+            current = account.cash,
+            onDismiss = { cashEditing = false },
+            onConfirm = {
+                cashEditing = false
+                onSetCash(it)
             },
         )
     }
@@ -1090,6 +1151,44 @@ private fun SearchHitRow(hit: StockSearchHit, onClick: () -> Unit) {
             text = (if (hit.kind.startsWith("ETF")) "ETF" else Market.label(hit.market)) + " · " + hit.code,
             style = MaterialTheme.typography.labelSmall,
             color = colors.ink3,
+        )
+    }
+}
+
+/** 账户里没买股票的现金。只动这个账户本身，持仓和账本流水都不受影响。 */
+@Composable
+private fun CashSheet(
+    accountName: String,
+    current: Long,
+    onDismiss: () -> Unit,
+    onConfirm: (Long) -> Unit,
+) {
+    val colors = LocalPotColors.current
+    var text by remember { mutableStateOf(Fmt.editYuan(current)) }
+    val cents = Fmt.parseYuan(text) ?: 0L
+    PotSheet(onDismiss = onDismiss) {
+        Text("现金余额", style = MaterialTheme.typography.titleLarge, color = colors.ink)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "$accountName 里还没买成股票的钱。留着 0 就是全买成了持仓。",
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.ink3,
+            lineHeight = 18.sp,
+        )
+        Spacer(Modifier.height(14.dp))
+        SheetField(
+            label = "现金",
+            value = text,
+            placeholder = "0.00",
+            keyboardType = KeyboardType.Decimal,
+            onValueChange = { input -> text = input.filter { it.isDigit() || it == '.' } },
+        )
+        SheetActions(
+            confirmText = "确定",
+            enabled = true,
+            danger = false,
+            onConfirm = { onConfirm(cents) },
+            onCancel = onDismiss,
         )
     }
 }

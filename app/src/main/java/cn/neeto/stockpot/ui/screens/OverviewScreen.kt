@@ -311,7 +311,7 @@ private fun StocksCard(
                     if (accounts == 0) {
                         "建个券商账户，把持仓记进来"
                     } else {
-                        "$accounts 个账户 · 市值 ${Fmt.yuan(value)}"
+                        "$accounts 个账户 · 总值 ${Fmt.yuan(value)}"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.ink3,

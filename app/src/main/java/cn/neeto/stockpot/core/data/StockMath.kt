@@ -18,6 +18,8 @@ object StockMath {
     data class Totals(
         /** 市值，分 */
         val marketValue: Long = 0,
+        /** 账户里还没买股票的现金，分 */
+        val cash: Long = 0,
         /** 成本，分 */
         val cost: Long = 0,
         /** 今日盈亏，分 */
@@ -29,6 +31,9 @@ object StockMath {
         val quotedCount: Int = 0,
     ) {
         val pnlPercent: Double get() = if (cost <= 0) 0.0 else pnl * 100.0 / cost
+
+        /** 账户/账户集合真正值多少：持仓市值 + 现金。资产页要用这个数，不是光算持仓 */
+        val total: Long get() = marketValue + cash
     }
 
     fun priceE4(stock: Stock?, holding: Holding, quotes: Map<String, Quote>): Long {
@@ -67,6 +72,7 @@ object StockMath {
         }
         return Totals(
             marketValue = value,
+            cash = account.cash,
             cost = cost,
             dayPnl = dayPnl,
             pnl = value - cost,
@@ -87,6 +93,7 @@ object StockMath {
             val one = forAccount(account, byId, quotes, rates)
             result = Totals(
                 marketValue = result.marketValue + one.marketValue,
+                cash = result.cash + one.cash,
                 cost = result.cost + one.cost,
                 dayPnl = result.dayPnl + one.dayPnl,
                 pnl = result.pnl + one.pnl,

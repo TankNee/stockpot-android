@@ -187,7 +187,7 @@ fun AssetsScreen(
                                 Text("股票账户", style = MaterialTheme.typography.bodyLarge, color = colors.ink)
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    "$stockAccountCount 个账户 · 市值 ${Fmt.yuan(stockValue)}",
+                                    "$stockAccountCount 个账户 · 总值 ${Fmt.yuan(stockValue)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = colors.ink3,
                                 )
