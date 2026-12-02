@@ -217,8 +217,12 @@ fun AssetsScreen(
                 Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = "账户",
+                        // 这是页面一级的分节（下面还有「信用卡 / 储蓄卡 …」这些分组），
+                        // 字号和字重都比分组重一档，靠这个区分层次而不是靠缩进
                         style = MaterialTheme.typography.labelMedium,
-                        color = colors.ink3,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.6.sp,
+                        color = colors.ink2,
                         modifier = Modifier.weight(1f),
                     )
                     PotPillButton(
@@ -232,19 +236,20 @@ fun AssetsScreen(
             groups.forEach { (label, rows) ->
                 item(key = "g-$label", contentType = "header") {
                     val subtotal = remember(rows) { rows.sumOf { it.signedBalance() } }
+                    // 左右都不再加内边距：分组标题和上面的「账户」、下面的卡片左边缘对齐在一条线上
                     Row(
-                        Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp),
+                        Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             label,
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelSmall,
                             color = colors.ink3,
                             modifier = Modifier.weight(1f),
                         )
                         Text(
                             Fmt.yuan(subtotal),
-                            style = MoneyStyle.copy(fontSize = 13.sp),
+                            style = MoneyStyle.copy(fontSize = 12.sp),
                             color = colors.ink3,
                         )
                     }
