@@ -725,6 +725,81 @@ class LedgerTest {
     }
 
     @Test
+    fun `clearing a dangling refund restores the full cost`() {
+        // 旧版本关联时把退款行删掉了，同步过来只剩一个孤零零的已退金额
+        val ledger = emptyLedger().copy(
+            entries = listOf(
+                Entry(
+                    id = "e1", date = "2026-12-02", kind = Kind.EXPENSE, amount = 11_317,
+                    refundedAmount = 8_317, refundedAt = "2026-12-02",
+                ),
+            ),
+        )
+        val cleared = LedgerOps.clearRefund(ledger, "e1")
+        val entry = cleared.entries.single()
+        assertEquals(0, entry.refundedAmount)
+        assertEquals("", entry.refundedAt)
+        assertEquals("", entry.refundLinkId)
+        // 全额重新计入：之前少算的 83.17 回来了
+        assertEquals(11_317, LedgerMath.summarize(cleared.entries, "2026-12").expense)
+    }
+
+    @Test
+    fun `unlinking when the partner is gone also drops the phantom amount`() {
+        val ledger = emptyLedger().copy(
+            entries = listOf(
+                Entry(
+                    id = "e1", date = "2026-12-02", kind = Kind.EXPENSE, amount = 11_317,
+                    refundedAmount = 8_317, refundedAt = "2026-12-02", refundLinkId = "gone",
+                ),
+            ),
+        )
+        val fixed = LedgerOps.unlinkRefund(ledger, "e1")
+        assertEquals(0, fixed.entries.single().refundedAmount)
+        assertEquals("", fixed.entries.single().refundLinkId)
+    }
+
+    @Test
+    fun `clearing releases a refund row that pointed back one way`() {
+        // 单向链接的旧数据：退款行指着这笔支出、自己却不在合计里
+        val ledger = emptyLedger().copy(
+            entries = listOf(
+                Entry(
+                    id = "e1", date = "2026-12-02", kind = Kind.EXPENSE, amount = 11_317,
+                    refundedAmount = 8_317, refundedAt = "2026-12-02",
+                ),
+                Entry(
+                    id = "r1", date = "2026-12-02", kind = Kind.INCOME, amount = 8_317,
+                    category = "退款", excluded = true, refundLinkId = "e1",
+                ),
+            ),
+        )
+        val cleared = LedgerOps.clearRefund(ledger, "e1")
+        val refund = cleared.entries.single { it.id == "r1" }
+        // 支出恢复全额，退款行也回来了：这笔钱只算一次，不会两头落空
+        assertEquals(false, refund.excluded)
+        assertEquals("", refund.refundLinkId)
+        val summary = LedgerMath.summarize(cleared.entries, "2026-12")
+        assertEquals(11_317, summary.expense)
+        assertEquals(8_317, summary.income)
+    }
+
+    @Test
+    fun `audit marks a sourceless refund as clearable`() {
+        val ledger = emptyLedger().copy(
+            entries = listOf(
+                Entry(
+                    id = "e1", date = "2026-12-02", kind = Kind.EXPENSE, amount = 11_317,
+                    refundedAmount = 8_317, refundedAt = "2026-12-02",
+                ),
+            ),
+        )
+        val issue = LedgerOps.refundAudit(ledger).single()
+        assertTrue(issue.fixable)
+        assertTrue(issue.clearsAmount)
+    }
+
+    @Test
     fun `re-importing the same bill does not credit the refund twice`() {
         val purchase = rows(
             listOf("2026-11-01 10:00", "京东", "键盘", "支出", "300.00", "零钱", "支付成功", "W1"),

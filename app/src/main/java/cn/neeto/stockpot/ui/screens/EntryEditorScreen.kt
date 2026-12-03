@@ -113,6 +113,7 @@ import cn.neeto.stockpot.ui.components.Haptic
 import cn.neeto.stockpot.ui.components.Segmented
 import cn.neeto.stockpot.ui.components.SheetHeader
 import cn.neeto.stockpot.ui.components.PotSheet
+import cn.neeto.stockpot.ui.components.PotConfirmSheet
 import cn.neeto.stockpot.ui.components.SheetActions
 import cn.neeto.stockpot.ui.components.rememberHaptics
 import cn.neeto.stockpot.ui.theme.LocalPotColors
@@ -134,6 +135,8 @@ fun EntryEditorScreen(
     onOpenEntry: ((Entry) -> Unit)? = null,
     onLinkRefund: ((String, String) -> Unit)? = null,
     onUnlinkRefund: ((String) -> Unit)? = null,
+    /** 清掉悬空的退款金额（对应的退款行已经不在了）。 */
+    onClearRefund: ((String) -> Unit)? = null,
     /** 打开整页的「挑一笔」：从一堆退款/消费里挑出对面那条。 */
     onPickRefund: ((Entry) -> Unit)? = null,
     /** 从关联跳过来之后，左上角退回上一条。 */
@@ -162,6 +165,8 @@ fun EntryEditorScreen(
     var showTimePicker by remember { mutableStateOf(false) }
     var showAccountPicker by remember { mutableStateOf(false) }
     var showProjectPicker by remember(existing?.id) { mutableStateOf(false) }
+    // 清除悬空退款是个改数字的动作，先问一句
+    var confirmClearRefund by remember(existing?.id) { mutableStateOf(false) }
 
     // 对面那条实时取：刚关联完 ledger 就变了，卡片要立刻显示成已关联
     val linkedEntry = remember(existing?.id, existing?.refundLinkId, ledger.entries) {
@@ -451,6 +456,17 @@ fun EntryEditorScreen(
                         } else {
                             null
                         },
+                        // 有退款金额却找不到那笔退款：给一条清掉的路，否则这个数字
+                        // 既改不了也删不掉，只能一直挂在这笔账上
+                        onClear = if (
+                            linkedEntry == null &&
+                            existing.refundedAmount > 0 &&
+                            onClearRefund != null
+                        ) {
+                            { confirmClearRefund = true }
+                        } else {
+                            null
+                        },
                         linkEnabled = onLinkRefund != null,
                     )
                 }
@@ -472,6 +488,22 @@ fun EntryEditorScreen(
             }
         // 键盘收起来以后最后一条不会被系统导航条压住
         Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+    }
+
+    val clearTarget = existing
+    if (confirmClearRefund && clearTarget != null && onClearRefund != null) {
+        PotConfirmSheet(
+            title = "清除退款标记？",
+            body = "这笔对应的退款记录已经不在了，没办法还原成一条独立的退款。" +
+                "清除之后这笔按全额 ${Fmt.yuan(clearTarget.amount)} 计入支出，" +
+                "之前的 ${Fmt.yuan(clearTarget.refundedAmount)} 不再扣减。",
+            confirmText = "清除",
+            onDismiss = { confirmClearRefund = false },
+            onConfirm = {
+                onClearRefund.invoke(clearTarget.id)
+                confirmClearRefund = false
+            },
+        )
     }
 
     if (showCategoryPicker) {
@@ -588,6 +620,7 @@ private fun RefundLinkCard(
     onOpen: () -> Unit,
     onLink: () -> Unit,
     onUnlink: (() -> Unit)?,
+    onClear: (() -> Unit)?,
     linkEnabled: Boolean,
 ) {
     val colors = LocalPotColors.current
@@ -681,10 +714,12 @@ private fun RefundLinkCard(
                     )
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        text = if (isRefundRow) {
-                            "挑出它对应的是哪一条，两条就能互相跳"
-                        } else {
-                            "这笔退过钱的话，挑一条退款记录来配对"
+                        text = when {
+                            isRefundRow -> "挑出它对应的是哪一条，两条就能互相跳"
+                            // 有金额没来源：说清这笔的退款记录已经不在了，别让人以为还能点到对面
+                            entry.refundedAmount > 0 ->
+                                "对应的退款记录已经不在了，清除后这笔按全额 ${Fmt.yuan(entry.amount)} 计入"
+                            else -> "这笔退过钱的话，挑一条退款记录来配对"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.ink3,
@@ -700,6 +735,16 @@ private fun RefundLinkCard(
                         modifier = Modifier.size(18.dp),
                     )
                 }
+            }
+            if (onClear != null) {
+                Hairline()
+                PotPillButton(
+                    text = "清除退款标记",
+                    icon = Icons.Outlined.LinkOff,
+                    tone = PillTone.Danger,
+                    modifier = Modifier.padding(start = 6.dp, top = 6.dp, bottom = 6.dp),
+                    onClick = onClear,
+                )
             }
         }
     }

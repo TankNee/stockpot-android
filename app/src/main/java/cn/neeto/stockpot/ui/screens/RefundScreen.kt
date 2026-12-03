@@ -85,6 +85,8 @@ fun RefundScreen(
     onBack: () -> Unit,
     onOpenEntry: (Entry) -> Unit,
     onUnlink: (String) -> Unit,
+    /** 清掉悬空的退款金额：对面那条已经不在了，没有金额可以还回去。 */
+    onClear: (String) -> Unit,
     onAutoPair: () -> Int,
     onPickFor: (Entry) -> Unit,
     onToast: (String) -> Unit,
@@ -256,7 +258,15 @@ fun RefundScreen(
                             RefundAuditCard(
                                 issues = audit,
                                 onOpen = onOpenEntry,
-                                onUnlink = onUnlink,
+                                onFix = { issue ->
+                                    if (issue.clearsAmount) {
+                                        onClear(issue.entry.id)
+                                        onToast("已清除退款标记 · 这笔按全额计入")
+                                    } else {
+                                        onUnlink(issue.entry.id)
+                                        onToast("已解除关联")
+                                    }
+                                },
                             )
                         }
                     }
@@ -495,7 +505,7 @@ private fun RefundEntryRow(
 private fun RefundAuditCard(
     issues: List<LedgerOps.RefundIssue>,
     onOpen: (Entry) -> Unit,
-    onUnlink: (String) -> Unit,
+    onFix: (LedgerOps.RefundIssue) -> Unit,
 ) {
     val colors = LocalPotColors.current
     PotCard(padding = PaddingValues(0.dp)) {
@@ -518,7 +528,7 @@ private fun RefundAuditCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "同一笔钱抵了多笔支出，或者来源丢了。核对后解除错的，再重新配。",
+                    text = "同一笔钱抵了多笔支出，或者来源丢了。核对后解除错的，清掉对不上的。",
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.ink3,
                     lineHeight = 15.sp,
@@ -562,10 +572,10 @@ private fun RefundAuditCard(
                 if (issue.fixable) {
                     Spacer(Modifier.width(8.dp))
                     PotPillButton(
-                        text = "解除",
+                        text = if (issue.clearsAmount) "清除" else "解除",
                         icon = Icons.Outlined.LinkOff,
                         tone = PillTone.Danger,
-                        onClick = { onUnlink(issue.entry.id) },
+                        onClick = { onFix(issue) },
                     )
                 }
             }

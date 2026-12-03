@@ -690,6 +690,7 @@ fun PotRoot(
                                         onBack = { popOverlay() },
                                         onOpenEntry = { openEditor(it, it.date) },
                                         onUnlink = { vm.unlinkRefund(it) },
+                                        onClear = { vm.clearRefund(it) },
                                         onAutoPair = { vm.autoPairRefunds() },
                                         onPickFor = { openRefundPick(it) },
                                         onToast = { toast = it },
@@ -1074,6 +1075,7 @@ fun PotRoot(
                         onOpenEntry = { openLinkedEntry(it) },
                         onLinkRefund = { expenseId, refundId -> vm.linkRefund(expenseId, refundId) },
                         onUnlinkRefund = { vm.unlinkRefund(it) },
+                        onClearRefund = { vm.clearRefund(it) },
                         onPickRefund = { openRefundPick(it) },
                         onBack = if (editorTrail.isEmpty()) null else ({ popLinkedEntry() }),
                     )

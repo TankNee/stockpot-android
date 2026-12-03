@@ -220,11 +220,8 @@ object LedgerOps {
     fun unlinkRefund(ledger: Ledger, id: String): Ledger {
         val entry = ledger.entries.firstOrNull { it.id == id } ?: return ledger
         val partner = ledger.entries.firstOrNull { it.id == entry.refundLinkId }
-        if (partner == null) {
-            return ledger.copy(
-                entries = ledger.entries.map { if (it.id == id) it.copy(refundLinkId = "") else it },
-            )
-        }
+        // 对面已经不在了：没有金额能还回去，这笔退款金额就是悬空的，一并清掉
+        if (partner == null) return clearRefund(ledger, id)
         val expense = if (entry.kind == Kind.EXPENSE) entry else partner
         val refund = if (expense.id == entry.id) partner else entry
         if (expense.kind != Kind.EXPENSE || refund.kind == Kind.EXPENSE) {
@@ -415,8 +412,13 @@ object LedgerOps {
         val entry: Entry,
         /** 一句话说清哪里不对 */
         val reason: String,
-        /** 能不能一键解除：没有对面可松开的只能打开看 */
+        /** 能不能一键处理 */
         val fixable: Boolean,
+        /**
+         * 处理方式：true 是「清掉退款标记」（对面那条已经不在了，没有金额可还），
+         * false 是「解除关联」（把退款行放回去，钱仍然只算一次）。
+         */
+        val clearsAmount: Boolean = false,
     )
 
     fun refundAudit(ledger: Ledger): List<RefundIssue> {
@@ -440,7 +442,9 @@ object LedgerOps {
                 issues += RefundIssue(
                     entry = expense,
                     reason = "${Fmt.yuan(key.second)} 的退款（${key.first}）同时抵了 ${group.size} 笔支出",
-                    fixable = expense.refundLinkId.isNotEmpty(),
+                    fixable = true,
+                    // 没有来源行的那几条，松手只能把金额整个清掉
+                    clearsAmount = expense.refundLinkId.isEmpty(),
                 )
             }
         }
@@ -452,7 +456,8 @@ object LedgerOps {
             issues += RefundIssue(
                 entry = expense,
                 reason = "少了 ${Fmt.yuan(expense.refundedAmount)} 的来源记录，没法确认退的是哪一笔",
-                fixable = false,
+                fixable = true,
+                clearsAmount = true,
             )
         }
 
@@ -466,6 +471,7 @@ object LedgerOps {
                 entry = entry,
                 reason = if (other == null) "关联的那一条已经不在了" else "对面没有指回来，关联是单向的",
                 fixable = true,
+                clearsAmount = other == null && entry.refundedAmount > 0,
             )
         }
 
@@ -475,12 +481,43 @@ object LedgerOps {
                 issues += RefundIssue(
                     entry = expense,
                     reason = "已退 ${Fmt.yuan(expense.refundedAmount)}，超过这笔花的 ${Fmt.yuan(expense.amount)}",
-                    fixable = false,
+                    fixable = true,
+                    clearsAmount = expense.refundLinkId.isEmpty(),
                 )
             }
         }
 
         return issues.sortedByDescending { it.entry.date }
+    }
+
+    /**
+     * 只清掉一条记录上的退款标记，不动任何别的行。
+     *
+     * 专门治「记着已退金额、却找不到那笔退款」的旧账：旧版本关联成功后会删掉退款
+     * 行，跨端同步过来就剩一个孤零零的 refundedAmount。这时候既没有对面可以松开，
+     * 也没有金额能还回去——只能把这笔恢复成全额。所以界面必须先说清「退款记录已经
+     * 不在了，清除后按全额计入」，再让人点。
+     */
+    fun clearRefund(ledger: Ledger, id: String): Ledger {
+        val entry = ledger.entries.firstOrNull { it.id == id } ?: return ledger
+        if (entry.refundedAmount <= 0 && entry.refundLinkId.isEmpty() && entry.refundedAt.isEmpty()) {
+            return ledger
+        }
+        return ledger.copy(
+            entries = ledger.entries.map { row ->
+                when {
+                    row.id == id -> row.copy(
+                        refundedAmount = 0,
+                        refundedAt = "",
+                        refundLinkId = "",
+                    )
+                    // 单向链接的旧数据：退款行还指着这条，但它不计入合计。既然支出
+                    // 这边恢复成全款，这条退款就得放回账里，否则这笔钱两头都不算。
+                    row.refundLinkId == id -> row.copy(refundLinkId = "", excluded = false)
+                    else -> row
+                }
+            },
+        )
     }
 
     /**

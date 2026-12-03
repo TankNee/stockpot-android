@@ -268,6 +268,12 @@ class PotViewModel(app: Application) : AndroidViewModel(app) {
 
     fun unlinkRefund(id: String) = store.update { LedgerOps.unlinkRefund(it, id) }
 
+    /**
+     * 清掉一条记录上的退款标记。用在「退款行已经不在了」的旧数据上——这时候没有
+     * 对面可松开，只能把这笔恢复成全额。
+     */
+    fun clearRefund(id: String) = store.update { LedgerOps.clearRefund(it, id) }
+
     /** 退款页上的一键配对，返回真正配上的对数。 */
     fun autoPairRefunds(): Int {
         var linked = 0
