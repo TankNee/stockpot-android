@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Undo
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -143,6 +144,8 @@ fun RefundScreen(
     }
 
     val autoPreview = remember(ledger.entries) { LedgerOps.autoPairRefunds(ledger).second }
+    // 旧版本留下的错关联没有来源记录，只能靠这层检查认出来
+    val audit = remember(ledger.entries) { LedgerOps.refundAudit(ledger) }
 
     Column(Modifier.fillMaxSize()) {
         EditorBar(
@@ -189,7 +192,10 @@ fun RefundScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "${overview.pendingRefunds.size} 笔待配 · ${overview.openExpenses.size} 笔可退 · ${overview.pairs.size} 对已配",
+                    text = buildString {
+                        append("${overview.pendingRefunds.size} 笔待配 · ${overview.openExpenses.size} 笔可退 · ${overview.pairs.size} 对已配")
+                        if (audit.isNotEmpty()) append(" · ${audit.size} 处待核查")
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.ink3,
                     modifier = Modifier.weight(1f),
@@ -230,7 +236,7 @@ fun RefundScreen(
         }
 
         if (tab == RefundTab.Pairs) {
-            if (pairs.isEmpty()) {
+            if (pairs.isEmpty() && audit.isEmpty()) {
                 EmptyState(
                     title = if (overview.pairs.isEmpty()) "还没有配好的退款" else "这个范围里没有",
                     body = if (overview.pairs.isEmpty()) {
@@ -245,6 +251,15 @@ fun RefundScreen(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = overlayBottomPadding()),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    if (audit.isNotEmpty()) {
+                        item(key = "audit") {
+                            RefundAuditCard(
+                                issues = audit,
+                                onOpen = onOpenEntry,
+                                onUnlink = onUnlink,
+                            )
+                        }
+                    }
                     items(pairs, key = { it.refund.id }) { pair ->
                         PairCard(
                             pair = pair,
@@ -467,6 +482,104 @@ private fun RefundEntryRow(
             tint = if (selected) colors.brand else colors.ink3.copy(alpha = 0.5f),
             modifier = Modifier.size(19.dp),
         )
+    }
+}
+
+/**
+ * 「已配对」页顶上的核查卡。
+ *
+ * 旧版本关联成功后会删掉退款行，重复导入时同一笔退款又被配一次；那些账在库里
+ * 没有来源记录，页面上也看不出来——只能把可疑的几条摊在这里，让人对着流水核对。
+ */
+@Composable
+private fun RefundAuditCard(
+    issues: List<LedgerOps.RefundIssue>,
+    onOpen: (Entry) -> Unit,
+    onUnlink: (String) -> Unit,
+) {
+    val colors = LocalPotColors.current
+    PotCard(padding = PaddingValues(0.dp)) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.WarningAmber,
+                contentDescription = null,
+                tint = colors.danger,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "这些退款对不上",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.ink,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "同一笔钱抵了多笔支出，或者来源丢了。核对后解除错的，再重新配。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.ink3,
+                    lineHeight = 15.sp,
+                )
+            }
+        }
+        issues.take(8).forEach { issue ->
+            Hairline(Modifier.padding(start = 16.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpen(issue.entry) }
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = buildString {
+                            append(
+                                issue.entry.counterparty.ifEmpty {
+                                    issue.entry.note.ifEmpty { issue.entry.category.ifEmpty { "未命名" } }
+                                },
+                            )
+                            append(" · ")
+                            append(Fmt.yuan(issue.entry.amount))
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = issue.reason,
+                        fontSize = 11.sp,
+                        color = colors.danger,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (issue.fixable) {
+                    Spacer(Modifier.width(8.dp))
+                    PotPillButton(
+                        text = "解除",
+                        icon = Icons.Outlined.LinkOff,
+                        tone = PillTone.Danger,
+                        onClick = { onUnlink(issue.entry.id) },
+                    )
+                }
+            }
+        }
+        if (issues.size > 8) {
+            Hairline(Modifier.padding(start = 16.dp))
+            Text(
+                text = "还有 ${issues.size - 8} 条，先处理这些",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.ink3,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            )
+        }
+        Spacer(Modifier.height(4.dp))
     }
 }
 

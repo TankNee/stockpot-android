@@ -1102,9 +1102,16 @@ fun PotRoot(
                         onPick = { other ->
                             val expenseId = if (picking.kind == Kind.EXPENSE) picking.id else other.id
                             val refundId = if (picking.kind == Kind.EXPENSE) other.id else picking.id
-                            vm.linkRefund(expenseId, refundId)
-                            pickForId = ""
-                            toast = "已关联 · 这笔账里退的钱只算一次"
+                            // 先当场问清楚能不能配：以前配不上也会显示"已关联"，
+                            // 金额却在后台被截了一刀，越看越不对劲
+                            val block = vm.refundLinkBlock(expenseId, refundId)
+                            if (block != null) {
+                                toast = block
+                            } else {
+                                vm.linkRefund(expenseId, refundId)
+                                pickForId = ""
+                                toast = "已关联 · 这笔账里退的钱只算一次"
+                            }
                         },
                     )
                 }

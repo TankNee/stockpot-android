@@ -112,10 +112,11 @@ object LedgerOps {
                 },
             )
         }
-        // 删的是原消费：退款行留着当一条独立记录，只是不再指着已经没了的行
+        // 删的是原消费：退款行留着，但要重新作为一笔独立收入计入合计。
+        // 以前只清了 refundLinkId、excluded 还是 true，这笔退回来的钱就凭空消失了。
         return ledger.copy(
             entries = rest.map { entry ->
-                if (entry.id == partner.id) entry.copy(refundLinkId = "") else entry
+                if (entry.id == partner.id) entry.copy(refundLinkId = "", excluded = false) else entry
             },
         )
     }
@@ -141,34 +142,65 @@ object LedgerOps {
     /* ------------------------------ 退款配对 ------------------------------ */
 
     /**
+     * 这条退款配到这笔支出上有什么问题；能配就是 null。
+     *
+     * 单独拎出来是为了让界面在动手之前就能把话说清楚——以前配不上时
+     * 只会在金额上默默截一刀，用户看到"已关联"，钱其实少算了。
+     */
+    fun refundLinkBlock(ledger: Ledger, expenseId: String, refundId: String): String? {
+        if (expenseId == refundId) return "同一条记录，不用配"
+        val expense = ledger.entries.firstOrNull { it.id == expenseId } ?: return "找不到这笔支出"
+        val refund = ledger.entries.firstOrNull { it.id == refundId } ?: return "找不到这笔退款"
+        if (expense.kind != Kind.EXPENSE || refund.kind == Kind.EXPENSE) return "只有支出和退款能配对"
+        // 这笔支出原来挂着的退款要先摘下来，那部分额度才重新算得回来
+        val oldRefund = ledger.entries.firstOrNull { it.id == expense.refundLinkId && it.id != refund.id }
+        val capacity = expense.amount - expense.refundedAmount + (oldRefund?.amount ?: 0L)
+        if (refund.amount > capacity) {
+            return "这笔最多还能退 ${Fmt.yuan(capacity.coerceAtLeast(0))}，${Fmt.yuan(refund.amount)} 配不上"
+        }
+        return null
+    }
+
+    /**
      * 把一条支出和一条退款绑起来。
      *
      * 两边的 `refundLinkId` 互相指认，支出那边同时把退款金额记进
      * `refundedAmount`（历史数据里已经折进去的部分不回退，取两者较大值），
      * 退款行标成不计入合计——钱只算一次，但两条都能点开看对面。
      *
-     * 任一边原来挂着别的，先松开旧的，避免一条记录指着两个人。
+     * 任一边原来挂着别的，先松开旧的，避免一条记录指着两个人。松开退款行那边
+     * 还要把金额从那笔支出里扣回来：以前只清了链接、钱留着，同一笔退款就这样
+     * 被两笔支出各抵了一次。
      */
     fun linkRefund(ledger: Ledger, expenseId: String, refundId: String): Ledger {
-        if (expenseId == refundId) return ledger
+        if (refundLinkBlock(ledger, expenseId, refundId) != null) return ledger
         val expense = ledger.entries.firstOrNull { it.id == expenseId } ?: return ledger
         val refund = ledger.entries.firstOrNull { it.id == refundId } ?: return ledger
-        if (expense.kind != Kind.EXPENSE || refund.kind == Kind.EXPENSE) return ledger
 
         val oldRefund = ledger.entries.firstOrNull { it.id == expense.refundLinkId && it.id != refund.id }
-        val oldExpenseId = refund.refundLinkId
+        // 退款原来抵着的那笔支出（单向链接的旧数据也会走到这里）
+        val oldExpense = refund.refundLinkId
+            .takeIf { it.isNotEmpty() && it != expenseId }
+            ?.let { id -> ledger.entries.firstOrNull { it.id == id } }
         // 旧的那笔先从支出的已退总额里扣回来，再叠上新的这一笔
         val base = if (oldRefund == null) {
             expense.refundedAmount
         } else {
             (expense.refundedAmount - oldRefund.amount).coerceAtLeast(0)
         }
-        val refunded = minOf(expense.amount, base + refund.amount).coerceAtLeast(0)
+        val refunded = (base + refund.amount).coerceAtMost(expense.amount).coerceAtLeast(0)
 
         val entries = ledger.entries.map { entry ->
             when (entry.id) {
                 oldRefund?.id -> entry.copy(refundLinkId = "", excluded = false)
-                oldExpenseId.takeIf { it.isNotEmpty() && it != expenseId } -> entry.copy(refundLinkId = "")
+                oldExpense?.id -> {
+                    val left = (entry.refundedAmount - refund.amount).coerceAtLeast(0)
+                    entry.copy(
+                        refundLinkId = "",
+                        refundedAmount = left,
+                        refundedAt = if (left == 0L) "" else entry.refundedAt,
+                    )
+                }
                 expenseId -> entry.copy(
                     refundedAmount = refunded,
                     refundedAt = refund.date.ifEmpty { expense.refundedAt },
@@ -371,9 +403,89 @@ object LedgerOps {
     }
 
     /**
-     * 一键配对：只认「金额正好、商户和账户都对得上、日期最近且唯一」的那种，
-     * 拿不准的留给人挑。
+     * 一条看着不对的退款关联。
      *
+     * 旧版本关联成功后会**删掉**退款行，重复导入时那笔退款又被当成新记录加回来、
+     * 再配一次，于是同一笔钱抵了好几笔支出；那些账在库里没有任何来源记录，只能
+     * 靠「同一退款日期 + 同一金额落在多笔支出上」认出来。这里把这类痕迹连同
+     * 无来源金额、单向链接、超额退款一起摊开，让人一条条核对。
+     */
+    data class RefundIssue(
+        /** 出问题的那一条：一般是支出，单向链接时可能是退款行 */
+        val entry: Entry,
+        /** 一句话说清哪里不对 */
+        val reason: String,
+        /** 能不能一键解除：没有对面可松开的只能打开看 */
+        val fixable: Boolean,
+    )
+
+    fun refundAudit(ledger: Ledger): List<RefundIssue> {
+        val live = ledger.entries.filter { !it.archived }
+        val byId = live.associateBy { it.id }
+        val issues = ArrayList<RefundIssue>()
+        fun reported(id: String) = issues.any { it.entry.id == id }
+
+        // 1) 同一 (退款日期, 金额) 抵在多笔支出上。两笔真的各自退了同额的钱是合法的，
+        //    所以只有「其中一条没有来源」或者「两条指着同一条退款」才算问题。
+        val shared = live.asSequence()
+            .filter { it.kind == Kind.EXPENSE && it.refundedAmount > 0 && it.refundedAt.isNotEmpty() }
+            .groupBy { it.refundedAt to it.refundedAmount }
+            .filter { (_, group) ->
+                if (group.size < 2) return@filter false
+                val links = group.map { it.refundLinkId }
+                links.any { it.isEmpty() } || links.toSet().size != links.size
+            }
+        for ((key, group) in shared) {
+            for (expense in group.sortedBy { it.date }) {
+                issues += RefundIssue(
+                    entry = expense,
+                    reason = "${Fmt.yuan(key.second)} 的退款（${key.first}）同时抵了 ${group.size} 笔支出",
+                    fixable = expense.refundLinkId.isNotEmpty(),
+                )
+            }
+        }
+
+        // 2) 记了退款金额却没有来源：跨端同步或旧数据丢了链接，对不上是哪一笔退的
+        for (expense in live) {
+            if (expense.kind != Kind.EXPENSE || expense.refundedAmount <= 0) continue
+            if (expense.refundLinkId.isNotEmpty() || reported(expense.id)) continue
+            issues += RefundIssue(
+                entry = expense,
+                reason = "少了 ${Fmt.yuan(expense.refundedAmount)} 的来源记录，没法确认退的是哪一笔",
+                fixable = false,
+            )
+        }
+
+        // 3) 链接只指一边：对面已经不在了，或者压根没指回来
+        for (entry in live) {
+            if (entry.refundLinkId.isEmpty() || reported(entry.id)) continue
+            val other = byId[entry.refundLinkId]
+            val mutual = other != null && other.refundLinkId == entry.id
+            if (mutual) continue
+            issues += RefundIssue(
+                entry = entry,
+                reason = if (other == null) "关联的那一条已经不在了" else "对面没有指回来，关联是单向的",
+                fixable = true,
+            )
+        }
+
+        // 4) 退回来的比花掉的还多
+        for (expense in live) {
+            if (expense.kind == Kind.EXPENSE && expense.refundedAmount > expense.amount) {
+                issues += RefundIssue(
+                    entry = expense,
+                    reason = "已退 ${Fmt.yuan(expense.refundedAmount)}，超过这笔花的 ${Fmt.yuan(expense.amount)}",
+                    fixable = false,
+                )
+            }
+        }
+
+        return issues.sortedByDescending { it.entry.date }
+    }
+
+    /**
+     * 一键配对：只认「金额正好、商户和账户都对得上、日期最近且唯一」的那种，
+     * 拿不准的留给人挑。     *
      * 同一笔支出可能被退好几次，一笔一笔往账本里叠，剩下的余额不够就跳过；
      * 退款比余额还大也不自动配——那是要人来判断的账。
      * 以前这里只看金额，一笔 38 块的退款和一笔 38 块的午饭也能配上，

@@ -262,6 +262,10 @@ class PotViewModel(app: Application) : AndroidViewModel(app) {
     fun linkRefund(expenseId: String, refundId: String) =
         store.update { LedgerOps.linkRefund(it, expenseId, refundId) }
 
+    /** 配不上时给用户看的原因；能配就是 null。 */
+    fun refundLinkBlock(expenseId: String, refundId: String): String? =
+        LedgerOps.refundLinkBlock(store.data.value, expenseId, refundId)
+
     fun unlinkRefund(id: String) = store.update { LedgerOps.unlinkRefund(it, id) }
 
     /** 退款页上的一键配对，返回真正配上的对数。 */

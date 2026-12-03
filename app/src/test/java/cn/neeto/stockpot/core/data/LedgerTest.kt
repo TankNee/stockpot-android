@@ -626,6 +626,122 @@ class LedgerTest {
     }
 
     @Test
+    fun `moving a refund to another purchase gives the money back to the first`() {
+        val ledger = emptyLedger().copy(
+            entries = listOf(
+                Entry(id = "a", date = "2026-11-01", kind = Kind.EXPENSE, amount = 20_000),
+                Entry(id = "b", date = "2026-11-02", kind = Kind.EXPENSE, amount = 30_000),
+                Entry(id = "r", date = "2026-11-05", kind = Kind.INCOME, amount = 8_000, category = "退款"),
+            ),
+        )
+        val first = LedgerOps.linkRefund(ledger, "a", "r")
+        assertEquals(8_000L, first.entries.first { it.id == "a" }.refundedAmount)
+
+        // 改挂到另一笔：第一笔必须把钱吐回来，否则同一笔退款抵了两次
+        val moved = LedgerOps.linkRefund(first, "b", "r")
+        assertEquals(0L, moved.entries.first { it.id == "a" }.refundedAmount)
+        assertEquals("", moved.entries.first { it.id == "a" }.refundLinkId)
+        assertEquals(8_000L, moved.entries.first { it.id == "b" }.refundedAmount)
+        assertEquals("b", moved.entries.first { it.id == "r" }.refundLinkId)
+        assertEquals(-42_000L, LedgerMath.allTimeNet(moved.entries))
+    }
+
+    @Test
+    fun `a refund larger than what is left is refused instead of trimmed`() {
+        val ledger = emptyLedger().copy(
+            entries = listOf(
+                Entry(id = "e1", date = "2026-11-01", kind = Kind.EXPENSE, amount = 10_000),
+                Entry(id = "r1", date = "2026-11-05", kind = Kind.INCOME, amount = 30_000, category = "退款"),
+            ),
+        )
+        assertNotNull(LedgerOps.refundLinkBlock(ledger, "e1", "r1"))
+        // 配不上就不动，绝不能悄悄截成 100
+        assertEquals(ledger, LedgerOps.linkRefund(ledger, "e1", "r1"))
+    }
+
+    @Test
+    fun `deleting a purchase leaves the refund counted again`() {
+        val ledger = emptyLedger().copy(
+            entries = listOf(
+                Entry(id = "e1", date = "2026-11-01", kind = Kind.EXPENSE, amount = 30_000),
+                Entry(id = "r1", date = "2026-11-05", kind = Kind.INCOME, amount = 10_000, category = "退款"),
+            ),
+        )
+        val after = LedgerOps.deleteEntry(LedgerOps.linkRefund(ledger, "e1", "r1"), "e1")
+        val refund = after.entries.single()
+        assertEquals("", refund.refundLinkId)
+        // 支出没了，这笔退款得重新算作收入，不能跟着一起消失
+        assertTrue(!refund.excluded)
+        assertEquals(10_000L, LedgerMath.allTimeNet(after.entries))
+    }
+
+    @Test
+    fun `audit catches a refund used by more than one purchase`() {
+        val ledger = emptyLedger().copy(
+            entries = listOf(
+                // 旧版本留下的痕迹：同一 (退款日期, 金额) 抵在两笔上，且都没有来源
+                Entry(
+                    id = "e1", date = "2026-11-10", kind = Kind.EXPENSE, amount = 25_000,
+                    refundedAmount = 2_500, refundedAt = "2026-11-28",
+                ),
+                Entry(
+                    id = "e2", date = "2026-11-22", kind = Kind.EXPENSE, amount = 36_500,
+                    refundedAmount = 2_500, refundedAt = "2026-11-28",
+                ),
+                // 链接指向一条已经不在的行
+                Entry(id = "e3", date = "2026-11-30", kind = Kind.EXPENSE, amount = 50_000, refundLinkId = "gone"),
+            ),
+        )
+        val issues = LedgerOps.refundAudit(ledger)
+        assertTrue(issues.any { it.entry.id == "e1" && it.reason.contains("同时抵了 2 笔") })
+        assertTrue(issues.any { it.entry.id == "e2" })
+        assertTrue(issues.any { it.entry.id == "e3" })
+    }
+
+    @Test
+    fun `audit stays quiet when each refund has its own purchase`() {
+        val ledger = emptyLedger().copy(
+            entries = listOf(
+                Entry(
+                    id = "e1", date = "2026-11-10", kind = Kind.EXPENSE, amount = 25_000,
+                    refundedAmount = 2_500, refundedAt = "2026-11-28", refundLinkId = "r1",
+                ),
+                Entry(
+                    id = "e2", date = "2026-11-22", kind = Kind.EXPENSE, amount = 25_000,
+                    refundedAmount = 2_500, refundedAt = "2026-11-28", refundLinkId = "r2",
+                ),
+                Entry(
+                    id = "r1", date = "2026-11-28", kind = Kind.INCOME, amount = 2_500,
+                    category = "退款", excluded = true, refundLinkId = "e1",
+                ),
+                Entry(
+                    id = "r2", date = "2026-11-28", kind = Kind.INCOME, amount = 2_500,
+                    category = "退款", excluded = true, refundLinkId = "e2",
+                ),
+            ),
+        )
+        // 两笔真的各退了一次同额的钱，都指得明明白白，不该报
+        assertTrue(LedgerOps.refundAudit(ledger).isEmpty())
+    }
+
+    @Test
+    fun `re-importing the same bill does not credit the refund twice`() {
+        val purchase = rows(
+            listOf("2026-11-01 10:00", "京东", "键盘", "支出", "300.00", "零钱", "支付成功", "W1"),
+        )
+        val refund = rows(
+            listOf("2026-11-03 09:00", "京东", "键盘", "收入", "300.00", "零钱", "退款", "W2"),
+        )
+        val once = ImportEngine.apply(emptyLedger(), purchase, "a.xlsx").ledger
+        val twice = ImportEngine.apply(once, refund, "b.xlsx")
+        val again = ImportEngine.apply(twice.ledger, refund, "b.xlsx")
+        assertEquals(0, again.added)
+        assertEquals(1, again.duplicates)
+        assertEquals(30_000L, again.ledger.entries.first { it.externalId == "W1" }.refundedAmount)
+        assertEquals(0L, LedgerMath.summarize(again.ledger.entries, "2026-11").expense)
+    }
+
+    @Test
     fun `改账户余额会留下一条记录`() {
         val added = LedgerOps.addWallet(
             emptyList(),
