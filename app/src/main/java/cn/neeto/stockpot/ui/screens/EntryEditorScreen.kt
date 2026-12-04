@@ -190,7 +190,11 @@ fun EntryEditorScreen(
     }
 
     val amount = Fmt.parseYuan(amountText) ?: 0L
-    val canSave = amount > 0
+    // 已经退过的钱不可能比这单还多：放过去会让这笔的净支出变成负数，月合计跟着
+    // 往下掉。要改小就先解开退款关联。
+    val refundedFloor = existing?.refundedAmount ?: 0L
+    val belowRefund = refundedFloor > 0 && amount in 1 until refundedFloor
+    val canSave = amount > 0 && !belowRefund
 
     // 标题下面写清「哪天、几点」：日期会跟着手动改，时间来自账单本身
     val whenLabel = if (existing == null) {
@@ -327,6 +331,14 @@ fun EntryEditorScreen(
                     .height(1.dp)
                     .background(colors.line),
             )
+            if (belowRefund) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "这笔已经退了 ${Fmt.yuan(refundedFloor)}，金额不能比它小；先解开退款关联再改",
+                    fontSize = 11.sp,
+                    color = colors.danger,
+                )
+            }
 
             Spacer(Modifier.height(14.dp))
             // 快速填金额：整十/整百，少按几下键盘

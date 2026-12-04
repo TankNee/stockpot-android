@@ -110,16 +110,64 @@ data class ImportOutcome(
 
 object ImportEngine {
 
-    fun duplicateKey(source: String, externalId: String, date: String, amount: Long, counterparty: String): String =
+    /**
+     * 一行账单的身份。有订单号就用订单号，没有的话用「平台+日期+时间+金额+商户」。
+     *
+     * 时间必须进来：同一天在同一个店买两次同样的东西（两杯咖啡、两趟地铁）很常见，
+     * 只按 日期+金额+商户 去重会把后一笔当成重复丢掉——账单上少了钱，还看不出少了
+     * 哪一笔。
+     */
+    fun duplicateKey(
+        source: String,
+        externalId: String,
+        date: String,
+        time: String,
+        amount: Long,
+        counterparty: String,
+    ): String = when {
+        externalId.isNotEmpty() -> "id:$externalId"
+        time.isBlank() -> "$source:$date:$amount:$counterparty"
+        else -> "$source:$date:$time:$amount:$counterparty"
+    }
+
+    /** 时间进来之前的口径，只用来认旧数据。 */
+    private fun legacyKeyOf(source: String, externalId: String, date: String, amount: Long, counterparty: String): String =
         if (externalId.isNotEmpty()) "id:$externalId" else "$source:$date:$amount:$counterparty"
 
-    private fun keyOf(entry: Entry): String =
-        duplicateKey(entry.source, entry.externalId, entry.date, entry.amount, entry.counterparty)
+    /**
+     * 账本里已经占掉的键。
+     *
+     * 两个集合：旧版本存下来的行没有时间，键里也就没有时间那一段，拿去和新账单比
+     * 永远对不上，升级后第一次重导会把整份账单再插一遍。这类行进 loose 集合，
+     * 比对时忽略时间——它自己都没记几点，没法声称和文件里那笔是两回事。
+     */
+    private class SeenKeys(private val exact: HashSet<String> = HashSet(), private val loose: HashSet<String> = HashSet()) {
+
+        fun add(source: String, externalId: String, date: String, time: String, amount: Long, counterparty: String) {
+            exact += duplicateKey(source, externalId, date, time, amount, counterparty)
+            if (time.isBlank() && externalId.isEmpty()) {
+                loose += legacyKeyOf(source, externalId, date, amount, counterparty)
+            }
+        }
+
+        /** 已经在账本里（或这份文件里出现过）返回 false。 */
+        fun admit(source: String, externalId: String, date: String, time: String, amount: Long, counterparty: String): Boolean {
+            val key = duplicateKey(source, externalId, date, time, amount, counterparty)
+            if (key in exact || legacyKeyOf(source, externalId, date, amount, counterparty) in loose) return false
+            add(source, externalId, date, time, amount, counterparty)
+            return true
+        }
+
+        companion object {
+            fun of(entries: List<Entry>): SeenKeys = SeenKeys().apply {
+                entries.forEach { add(it.source, it.externalId, it.date, it.time, it.amount, it.counterparty) }
+            }
+        }
+    }
 
     /** 只看不改：导入弹窗靠它告诉用户会发生什么。 */
     fun preview(ledger: Ledger, bill: ParsedBill, fileName: String): ImportPreview {
-        val seen = ledger.entries.map { keyOf(it) }.toHashSet()
-        val fresh = HashSet<String>()
+        val seen = SeenKeys.of(ledger.entries)
         var duplicates = 0
         var expense = 0L
         var income = 0L
@@ -127,8 +175,8 @@ object ImportEngine {
         val sample = ArrayList<PreviewSample>()
 
         for (row in bill.rows) {
-            val key = duplicateKey(bill.source, row.externalId, row.date, row.amount, row.counterparty)
-            if (seen.contains(key) || !fresh.add(key)) {
+            // admit 已经把「这份文件里重复出现」一起算了，不用再单独记一份
+            if (!seen.admit(bill.source, row.externalId, row.date, row.time, row.amount, row.counterparty)) {
                 duplicates++
                 continue
             }
@@ -164,7 +212,7 @@ object ImportEngine {
 
     fun apply(ledger: Ledger, bill: ParsedBill, fileName: String): ImportOutcome {
         var next = ledger
-        val seen = ledger.entries.map { keyOf(it) }.toHashSet()
+        val seen = SeenKeys.of(ledger.entries)
         var added = 0
         var duplicates = 0
         var refundsLinked = 0
@@ -173,12 +221,12 @@ object ImportEngine {
 
         // 退款先收起来：退款行可能出现在它对应的消费之前
         for (row in bill.rows) {
-            val key = duplicateKey(bill.source, row.externalId, row.date, row.amount, row.counterparty)
+            val fresh = seen.admit(bill.source, row.externalId, row.date, row.time, row.amount, row.counterparty)
             if (row.refundIncoming) {
-                if (!seen.add(key)) duplicates++ else pendingRefunds += row
+                if (!fresh) duplicates++ else pendingRefunds += row
                 continue
             }
-            if (!seen.add(key)) {
+            if (!fresh) {
                 duplicates++
                 continue
             }
@@ -346,16 +394,17 @@ object ImportEngine {
      */
     fun merge(current: Ledger, incoming: Ledger): ImportOutcome {
         val knownIds = current.entries.map { it.id }.toHashSet()
-        val knownKeys = current.entries.map { keyOf(it) }.toHashSet()
+        val seen = SeenKeys.of(current.entries)
         val addedEntries = ArrayList<Entry>()
         var duplicates = 0
         for (entry in incoming.entries) {
-            if (entry.id in knownIds || keyOf(entry) in knownKeys) {
+            val duplicate = entry.id in knownIds ||
+                !seen.admit(entry.source, entry.externalId, entry.date, entry.time, entry.amount, entry.counterparty)
+            if (duplicate) {
                 duplicates++
                 continue
             }
             knownIds += entry.id
-            knownKeys += keyOf(entry)
             addedEntries += entry
         }
 

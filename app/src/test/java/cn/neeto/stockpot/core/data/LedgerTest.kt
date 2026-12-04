@@ -817,6 +817,38 @@ class LedgerTest {
     }
 
     @Test
+    fun `同一天同一家店两笔一样的钱都要留下`() {
+        // 没有订单号的账单：上午下午各一杯 19 块的咖啡，只按 日期+金额+商户 去重
+        // 会把下午那杯当成重复丢掉
+        val bill = rows(
+            listOf("2026-11-01 08:12", "瑞幸咖啡", "生椰拿铁", "支出", "19.00", "零钱", "支付成功", ""),
+            listOf("2026-11-01 15:40", "瑞幸咖啡", "生椰拿铁", "支出", "19.00", "零钱", "支付成功", ""),
+        )
+        val outcome = ImportEngine.apply(emptyLedger(), bill, "a.csv")
+        assertEquals(2, outcome.added)
+        assertEquals(0, outcome.duplicates)
+        assertEquals(3_800L, LedgerMath.summarize(outcome.ledger.entries, "2026-11").expense)
+
+        // 再导一次同一份：两笔都该被判重
+        val again = ImportEngine.apply(outcome.ledger, bill, "a.csv")
+        assertEquals(0, again.added)
+        assertEquals(2, again.duplicates)
+    }
+
+    @Test
+    fun `旧数据没有时间也能认出重导`() {
+        val bill = rows(
+            listOf("2026-11-01 08:12", "瑞幸咖啡", "生椰拿铁", "支出", "19.00", "零钱", "支付成功", ""),
+        )
+        val first = ImportEngine.apply(emptyLedger(), bill, "a.csv").ledger
+        // 模拟升级前的行：时间被抹掉
+        val legacy = first.copy(entries = first.entries.map { it.copy(time = "", externalId = "") })
+        val again = ImportEngine.apply(legacy, bill, "a.csv")
+        assertEquals(0, again.added)
+        assertEquals(1, again.duplicates)
+    }
+
+    @Test
     fun `改账户余额会留下一条记录`() {
         val added = LedgerOps.addWallet(
             emptyList(),
