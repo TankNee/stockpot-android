@@ -205,6 +205,18 @@ class AiTest {
     /* ------------------------------ 网页 ------------------------------ */
 
     @Test
+    fun `地址或密钥没填时测试连接只回一句人话，不抛异常`() = runBlocking {
+        // 以前空地址会走到 okhttp 的 url()，那儿抛的是 IllegalArgumentException，
+        // 协程里没人接，用户看到的是闪退。这三条是那次的护栏
+        val noUrl = LlmClient().ping(AiSettings(baseUrl = "", apiKey = "sk-1"))
+        val noScheme = LlmClient().ping(AiSettings(baseUrl = "api.deepseek.com/v1", apiKey = "sk-1"))
+        val noKey = LlmClient().ping(AiSettings(baseUrl = "https://api.deepseek.com/v1", apiKey = ""))
+        assertTrue(noUrl!!.contains("接口地址"))
+        assertTrue(noScheme!!.contains("https"))
+        assertTrue(noKey!!.contains("密钥"))
+    }
+
+    @Test
     fun `抓下来的网页去掉标签和脚本`() {
         val html = """
             <html><head><title>x</title><style>body{color:red}</style></head>

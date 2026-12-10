@@ -43,7 +43,6 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -94,7 +93,6 @@ import cn.neeto.stockpot.ui.theme.PotCardShape
 @Composable
 fun AiScreen(
     vm: PotViewModel,
-    onOpenSettings: () -> Unit,
 ) {
     val state by vm.ai.state.collectAsStateWithLifecycle()
     val settings by vm.aiPrefs.collectAsStateWithLifecycle()
@@ -108,7 +106,7 @@ fun AiScreen(
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
             when {
-                !configured -> AiSetupPrompt(onOpenSettings = onOpenSettings)
+                !configured -> AiSetupPrompt()
                 state.messages.isEmpty() -> AiWelcome(
                     model = settings.model,
                     onPick = { vm.ai.send(it) },
@@ -132,8 +130,6 @@ fun AiScreen(
             onSend = { vm.ai.send(it) },
             onStop = { vm.ai.stop() },
             onNewChat = { vm.ai.newChat() },
-            onOpenSettings = onOpenSettings,
-            // 走到设置里换接口是最常见的下一步，把它放在输入框左边，不用退出去翻半天
         )
     }
 }
@@ -434,8 +430,14 @@ private fun SuggestionRow(
 
 /* ------------------------------ 没配接口 ------------------------------ */
 
+/**
+ * 还没配接口时的样子。
+ *
+ * 这里不放「去设置」按钮：AI 这一页上的入口全撤了，配置统一在底栏最后一个「设置」里，
+ * 页面上只把「去哪儿填」说清楚。少一个能点的东西，也就少一条「点了没反应」的路。
+ */
 @Composable
-private fun AiSetupPrompt(onOpenSettings: () -> Unit) {
+private fun AiSetupPrompt() {
     val colors = LocalPotColors.current
     Column(
         modifier = Modifier
@@ -473,32 +475,24 @@ private fun AiSetupPrompt(onOpenSettings: () -> Unit) {
             textAlign = TextAlign.Center,
             lineHeight = 20.sp,
         )
-        Spacer(Modifier.height(18.dp))
-        Row(
-            modifier = Modifier
-                .clip(PotCardShape)
-                .background(colors.brand)
-                .clickable { onOpenSettings() }
-                .padding(horizontal = 20.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                Icons.Outlined.Settings,
-                contentDescription = null,
-                tint = colors.onBrand,
-                modifier = Modifier.size(15.dp),
-            )
-            Spacer(Modifier.width(7.dp))
-            Text(
-                "去设置",
-                style = MaterialTheme.typography.labelLarge,
-                color = colors.onBrand,
-            )
-        }
+        Spacer(Modifier.height(16.dp))
+        // 指路而不是给按钮：底栏最后那一格「设置」里找 AI
+        Text(
+            "去哪儿填：底栏的「设置」→ AI → 接口与能力",
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.brandInk,
+            textAlign = TextAlign.Center,
+            lineHeight = 18.sp,
+        )
     }
 }
 
 /* ------------------------------ 输入框 ------------------------------ */
+
+/** 输入栏的统一尺寸：胶囊、里面的圆、发送键都按这个算，不再各自一套大小 */
+private val ComposerHeight = 44.dp
+private val ComposerButton = 36.dp
+private val ComposerShape = RoundedCornerShape(percent = 50)
 
 @Composable
 private fun AiComposer(
@@ -510,7 +504,6 @@ private fun AiComposer(
     onSend: (String) -> Unit,
     onStop: () -> Unit,
     onNewChat: () -> Unit,
-    onOpenSettings: () -> Unit,
 ) {
     val colors = LocalPotColors.current
     var draft by rememberSaveable { mutableStateOf("") }
@@ -552,72 +545,69 @@ private fun AiComposer(
             }
         }
 
+        // 一整条胶囊把所有东西装进去：左边的「新对话」、输入区、右边的发送。
+        // 三样都是 36dp 高、都在 44dp 的胶囊里上下各留 4dp，所以中线天然对齐，
+        // 不会出现「圆比输入框矮一截、发送键又矮一截」那种参差。
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 16.dp)
+                .heightIn(min = ComposerHeight)
+                .clip(ComposerShape)
+                .background(colors.panel)
+                .border(1.dp, colors.line, ComposerShape)
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            // 换行变高时按钮贴着底，不跟着往上飘
             verticalAlignment = Alignment.Bottom,
         ) {
-            // 左边这颗小圆：新建对话。位置固定在输入框外，不占输入宽度
-            ComposerSideButton(
+            ComposerRoundButton(
                 icon = Icons.Outlined.AddComment,
                 hint = "新对话",
-                visible = !busy,
+                enabled = !busy,
                 onClick = onNewChat,
             )
             Spacer(Modifier.width(6.dp))
 
-            Row(
+            Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(colors.panel)
-                    .border(1.dp, colors.line, RoundedCornerShape(22.dp))
-                    .padding(start = 15.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
-                verticalAlignment = Alignment.Bottom,
+                    // 7 + 22 + 7 = 36，和两边按钮同高，占位字和正文都在中线附近
+                    .padding(vertical = 7.dp),
             ) {
-                Box(Modifier.weight(1f).padding(vertical = 6.dp)) {
-                    if (draft.isEmpty()) {
-                        Text(
-                            text = if (enabled) "问点账本里的…" else "先去设置里接个模型",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.ink3.copy(alpha = 0.7f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    BasicTextField(
-                        value = draft,
-                        onValueChange = { if (it.length <= 4000) draft = it },
-                        enabled = enabled,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                            color = colors.ink,
-                            lineHeight = 21.sp,
-                        ),
-                        cursorBrush = SolidColor(colors.brand),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { submit() }),
-                        maxLines = 5,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 24.dp)
-                            .focusRequester(focus),
+                if (draft.isEmpty()) {
+                    Text(
+                        text = if (enabled) "问点账本里的…" else "还没接模型，先去设置里填接口",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.ink3.copy(alpha = 0.7f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Spacer(Modifier.width(4.dp))
-                SendButton(
-                    busy = busy,
-                    armed = draft.isNotBlank() && enabled,
-                    onSend = { submit() },
-                    onStop = onStop,
+                BasicTextField(
+                    value = draft,
+                    onValueChange = { if (it.length <= 4000) draft = it },
+                    enabled = enabled,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = colors.ink,
+                        lineHeight = 21.sp,
+                    ),
+                    cursorBrush = SolidColor(colors.brand),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { submit() }),
+                    maxLines = 5,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 22.dp)
+                        .focusRequester(focus),
                 )
             }
             Spacer(Modifier.width(6.dp))
-            ComposerSideButton(
-                icon = Icons.Outlined.Settings,
-                hint = "接口设置",
-                visible = true,
-                onClick = onOpenSettings,
+
+            SendButton(
+                busy = busy,
+                armed = draft.isNotBlank() && enabled,
+                onSend = { submit() },
+                onStop = onStop,
             )
         }
 
@@ -628,40 +618,34 @@ private fun AiComposer(
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 6.dp),
+                .padding(top = 8.dp),
         )
     }
 }
 
+/** 胶囊里的一颗圆钮：新对话用。底色比输入框深半档，看得出是个能点的东西 */
 @Composable
-private fun ComposerSideButton(
+private fun ComposerRoundButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     hint: String,
-    visible: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit,
 ) {
     val colors = LocalPotColors.current
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(tween(120)),
-        exit = fadeOut(tween(80)),
+    Box(
+        Modifier
+            .size(ComposerButton)
+            .clip(CircleShape)
+            .background(colors.panel2)
+            .clickable(enabled = enabled) { onClick() },
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(colors.panel)
-                .border(1.dp, colors.line, CircleShape)
-                .clickable { onClick() },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                icon,
-                contentDescription = hint,
-                tint = colors.ink3,
-                modifier = Modifier.size(17.dp),
-            )
-        }
+        Icon(
+            icon,
+            contentDescription = hint,
+            tint = colors.ink3.copy(alpha = if (enabled) 1f else 0.4f),
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 

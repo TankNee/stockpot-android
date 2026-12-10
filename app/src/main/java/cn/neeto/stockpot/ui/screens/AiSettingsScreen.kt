@@ -182,7 +182,13 @@ fun AiSettingsScreen(
                                 onClick = {
                                     testing = true
                                     scope.launch {
-                                        val error = vm.ai.testConnection()
+                                        // 任何异常都在这里收住：测试连接失败该是一句提示，
+                                        // 不该让整个页面退出（之前地址为空时 okhttp 抛的异常就是这么炸的）
+                                        val error = try {
+                                            vm.ai.testConnection()
+                                        } catch (e: Exception) {
+                                            e.message ?: "测试没跑起来"
+                                        }
                                         testing = false
                                         onToast(error ?: "通了，模型能回话")
                                     }
@@ -357,7 +363,11 @@ fun AiSettingsScreen(
                             },
                             onTest = {
                                 scope.launch {
-                                    val (count, error) = vm.ai.probeMcp(server)
+                                    val (count, error) = try {
+                                        vm.ai.probeMcp(server)
+                                    } catch (e: Exception) {
+                                        0 to (e.message ?: "连不上")
+                                    }
                                     onToast(error ?: "连上了，${count} 个工具")
                                 }
                             },

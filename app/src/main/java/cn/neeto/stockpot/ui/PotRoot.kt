@@ -688,10 +688,7 @@ fun PotRoot(
                                         onOpenWallet = { openWallet(it) },
                                     )
 
-                                    current == "ai" -> AiScreen(
-                                        vm = vm,
-                                        onOpenSettings = { openOverlay(ROUTE_AI_SETTINGS) },
-                                    )
+                                    current == "ai" -> AiScreen(vm = vm)
 
                                     current == ROUTE_AI_SETTINGS -> AiSettingsScreen(
                                         vm = vm,
@@ -1063,9 +1060,9 @@ fun PotRoot(
                         items = shownTabs(aiPrefs.showTab),
                         selected = if (overlay) lastTab else route,
                         onSelect = ::selectTab,
-                        // 设置页没有「加一笔」这回事，最后一个 tab 就只留导航，胶囊顺势撑满整行；
-                        // 退场时按主页面那个 tab 算，形状不会在滑走的半路上突然变宽
-                        showAdd = (if (overlay) lastTab else route) != "settings",
+                        // 设置页没有「加一笔」这回事；AI 页也不给——它整页都是对话，
+                        // 右下角杵一颗加号既挡字又跟记账没关系。这两种情况下胶囊顺势撑满整行
+                        showAdd = (if (overlay) lastTab else route) !in setOf("settings", TAB_AI),
                         addHint = if (route == "assets") "添加账户" else "记一笔",
                         onAdd = {
                             // 资产页的加号是建账户，账目页的加号是记一笔

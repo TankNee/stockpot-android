@@ -164,23 +164,23 @@ class McpClient(private val server: McpServer) {
     }
 
     private fun send(payload: JsonObject): JsonElement? {
-        val builder = Request.Builder()
-            .url(server.url.trim())
-            .post(payload.toString().toRequestBody(JSON_MEDIA))
-            // 两个都要：有的服务端只肯用 SSE 回，只声明 json 会被 406
-            .header("Accept", "application/json, text/event-stream")
-            .header("Content-Type", "application/json")
-            .header("MCP-Protocol-Version", protocolVersion ?: PROTOCOL)
-        sessionId?.let { builder.header("Mcp-Session-Id", it) }
-        server.headers.forEach { (key, value) -> builder.header(key, value) }
-
         return try {
+            val builder = Request.Builder()
+                .url(server.url.trim())
+                .post(payload.toString().toRequestBody(JSON_MEDIA))
+                // 两个都要：有的服务端只肯用 SSE 回，只声明 json 会被 406
+                .header("Accept", "application/json, text/event-stream")
+                .header("Content-Type", "application/json")
+                .header("MCP-Protocol-Version", protocolVersion ?: PROTOCOL)
+            sessionId?.let { builder.header("Mcp-Session-Id", it) }
+            server.headers.forEach { (key, value) -> builder.header(key, value) }
+
             http.newCall(builder.build()).execute().use { response ->
                 response.header("Mcp-Session-Id")?.takeIf { it.isNotBlank() }?.let { sessionId = it }
                 val body = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
                     // 401/403 说明头里少了令牌，把正文带上，用户在设置里能看懂
-                    return@use buildJsonObject {
+                    return buildJsonObject {
                         putJsonObject("error") {
                             put("message", "HTTP ${response.code} ${body.take(160)}")
                         }
@@ -193,7 +193,7 @@ class McpClient(private val server: McpServer) {
                         val trimmed = line.trim()
                         if (!trimmed.startsWith("data:")) continue
                         val parsed = extractJson(trimmed) ?: continue
-                        return@use parsed
+                        return parsed
                     }
                     null
                 } else {
@@ -201,6 +201,10 @@ class McpClient(private val server: McpServer) {
                 }
             }
         } catch (e: IOException) {
+            null
+        } catch (e: Exception) {
+            // 地址写成 "example.com/mcp" 这种没有 scheme 的串，okhttp 建请求时就抛异常。
+            // 那是用户填错的输入，不该把 App 带崩
             null
         }
     }

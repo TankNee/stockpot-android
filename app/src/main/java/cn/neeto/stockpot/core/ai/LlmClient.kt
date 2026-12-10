@@ -65,13 +65,30 @@ class LlmClient {
         messages: List<WireMessage>,
         tools: List<AiTool>,
     ): Flow<LlmEvent> = callbackFlow {
+        // 地址没配好、密钥没填，都在碰到网络之前就返回一句话。
+        // 以前这里直接 build 请求，okhttp 会对空地址抛 IllegalArgumentException，
+        // 而那个异常既不是 IOException 也不在 try 里，会一路逃到协程把 App 带走
+        val problem = settingsProblem(settings)
+        if (problem != null) {
+            trySend(LlmEvent.Failed(problem))
+            close()
+            return@callbackFlow
+        }
+
         val body = buildBody(settings, messages, tools)
-        val request = Request.Builder()
-            .url(endpoint(settings.baseUrl))
-            .post(body.toString().toRequestBody(JSON_MEDIA))
-            .header("Authorization", "Bearer ${settings.apiKey.trim()}")
-            .header("Accept", "text/event-stream")
-            .build()
+        val request = runCatching {
+            Request.Builder()
+                .url(endpoint(settings.baseUrl))
+                .post(body.toString().toRequestBody(JSON_MEDIA))
+                .header("Authorization", "Bearer ${settings.apiKey.trim()}")
+                .header("Accept", "text/event-stream")
+                .build()
+        }.getOrNull()
+        if (request == null) {
+            trySend(LlmEvent.Failed(ADDRESS_BROKEN))
+            close()
+            return@callbackFlow
+        }
 
         val call = http.newCall(request)
         val worker = launch(Dispatchers.IO) {
@@ -138,17 +155,22 @@ class LlmClient {
      * 返回 null 表示通了，否则是给人看的原因。
      */
     suspend fun ping(settings: AiSettings): String? {
+        // 没填全就先说没填全。空地址直接 build 请求会抛异常，不能让它跑到界面上炸
+        settingsProblem(settings)?.let { return it }
+
         val body = buildBody(
             settings = settings,
             messages = listOf(WireMessage(role = "user", content = "ping")),
             tools = emptyList(),
             streaming = false,
         )
-        val request = Request.Builder()
-            .url(endpoint(settings.baseUrl))
-            .post(body.toString().toRequestBody(JSON_MEDIA))
-            .header("Authorization", "Bearer ${settings.apiKey.trim()}")
-            .build()
+        val request = runCatching {
+            Request.Builder()
+                .url(endpoint(settings.baseUrl))
+                .post(body.toString().toRequestBody(JSON_MEDIA))
+                .header("Authorization", "Bearer ${settings.apiKey.trim()}")
+                .build()
+        }.getOrNull() ?: return ADDRESS_BROKEN
         return try {
             http.newCall(request).execute().use { response ->
                 if (response.isSuccessful) {
@@ -159,6 +181,9 @@ class LlmClient {
             }
         } catch (e: IOException) {
             "连不上：${e.message ?: "网络不通"}"
+        } catch (e: Exception) {
+            // 兜底：地址格式怪、证书不对、系统 DNS 抛了没见过的异常，都不该让 App 退出去
+            "请求没发出去：${e.message ?: e.javaClass.simpleName}"
         }
     }
 
@@ -226,6 +251,25 @@ class LlmClient {
         }
     }
 
+    /**
+     * 配置里缺了什么，直接给一句能照着改的话；配置齐了返回 null。
+     *
+     * 这层检查除了「话说得清楚」，还有个硬理由：okhttp 的 `Request.Builder().url()`
+     * 对空串和没有 scheme 的串会抛 IllegalArgumentException，那个异常不在流式的
+     * try 里，会把整个协程带走——用户看到的就是「点一下闪退」。
+     */
+    private fun settingsProblem(settings: AiSettings): String? {
+        val base = settings.baseUrl.trim()
+        return when {
+            base.isBlank() -> "还没填接口地址。设置 → AI → 接口地址，填到 /v1 为止"
+            !base.startsWith("http://", true) && !base.startsWith("https://", true) ->
+                ADDRESS_BROKEN
+            settings.apiKey.isBlank() -> "还没填密钥。设置 → AI → 密钥"
+            settings.model.isBlank() -> "还没填模型名。设置 → AI → 模型"
+            else -> null
+        }
+    }
+
     private fun endpoint(base: String): String {
         val trimmed = base.trim().trimEnd('/')
         return if (trimmed.endsWith("/chat/completions")) trimmed else "$trimmed/chat/completions"
@@ -233,5 +277,6 @@ class LlmClient {
 
     private companion object {
         val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+        const val ADDRESS_BROKEN = "接口地址得是 https:// 开头的完整地址，检查一下有没有漏了 http"
     }
 }

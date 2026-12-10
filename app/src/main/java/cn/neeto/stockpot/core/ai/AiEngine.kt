@@ -494,7 +494,7 @@ class AiEngine(
             appendLine("- 任何具体数字都必须来自工具。问「这个月花了多少」先调 summarize_month；问某笔消费调 search_entries。")
             appendLine("- 一次查不全就多查几次：先看汇总，再钻进最大的那个分类。这是正常的，别偷懒。")
             appendLine("- 账本里查得到的事，不要上网搜；账本里没有的（行情、政策、汇率）才用 web_search。")
-            appendLine("- 你不能改账本：没有增删改记录的权限。用户要记账时，告诉他点右下角的加号。")
+            appendLine("- 你不能改账本：没有增删改记录的权限。用户要记账时，让他在「流水」页点右下角的加号。")
             appendLine()
             appendLine("## 这份账本")
             appendLine(LedgerTools.coverage(ledger))
