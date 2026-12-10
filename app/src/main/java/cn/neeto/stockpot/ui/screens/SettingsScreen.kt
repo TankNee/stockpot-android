@@ -103,6 +103,7 @@ import cn.neeto.stockpot.ui.components.SheetActions
 import cn.neeto.stockpot.ui.components.rememberHaptics
 import cn.neeto.stockpot.core.util.Diag
 import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.platform.LocalContext
 import cn.neeto.stockpot.ui.theme.LocalPotColors
@@ -121,11 +122,13 @@ fun SettingsScreen(
     onOpenRefunds: () -> Unit,
     onOpenData: () -> Unit,
     onOpenTheme: () -> Unit,
+    onOpenAi: () -> Unit,
 ) {
     val colors = LocalPotColors.current
     val context = LocalContext.current
     val ledger by vm.ledger.collectAsStateWithLifecycle()
     val prefs by vm.prefs.collectAsStateWithLifecycle()
+    val aiPrefs by vm.aiPrefs.collectAsStateWithLifecycle()
     val cloud by vm.cloud.collectAsStateWithLifecycle()
     val avatar by vm.avatar.collectAsStateWithLifecycle()
     val update by vm.update.collectAsStateWithLifecycle()
@@ -162,6 +165,29 @@ fun SettingsScreen(
                 avatar = avatar,
                 onOpen = onOpenAccount,
             )
+        }
+
+        item {
+            PotCard(padding = PaddingValues(0.dp)) {
+                Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp)) {
+                    SectionTitle("AI")
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        if (aiPrefs.showTab) "底栏有一个 AI，能自己翻账本" else "已从底栏隐藏，点下面进去能再打开",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.ink3,
+                        lineHeight = 17.sp,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                }
+                Hairline()
+                SettingsRow(
+                    title = "接口与能力",
+                    subtitle = "模型、思考折叠、联网搜索、MCP、技能",
+                    icon = Icons.Outlined.AutoAwesome,
+                    onClick = onOpenAi,
+                )
+            }
         }
 
         item {

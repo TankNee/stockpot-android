@@ -1,6 +1,7 @@
 package cn.neeto.stockpot
 
 import android.app.Application
+import cn.neeto.stockpot.core.ai.AiSettingsStore
 import cn.neeto.stockpot.core.util.Diag
 import cn.neeto.stockpot.core.data.LedgerStore
 import cn.neeto.stockpot.core.net.ApiClient
@@ -29,6 +30,10 @@ class PotApp : Application() {
     lateinit var auth: AuthStore
         private set
 
+    /** AI 的接口与开关。和记账设置分开放：这一份变动频繁，键也多 */
+    lateinit var aiSettings: AiSettingsStore
+        private set
+
     lateinit var sync: SyncManager
         private set
 
@@ -50,6 +55,7 @@ class PotApp : Application() {
             "分类 ${data.categories.size} / 规则 ${data.rules.size} / 条目 ${data.entries.size} / 账户 ${data.accounts.size}"
         }
         settings = SettingsStore(this)
+        aiSettings = AiSettingsStore(this)
         auth = AuthStore(this)
         val api = ApiClient()
         sync = SyncManager(

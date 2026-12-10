@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -53,6 +54,7 @@ import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Settings
@@ -121,6 +123,8 @@ import cn.neeto.stockpot.ui.components.RowAnchors
 import cn.neeto.stockpot.ui.components.rowAnchor
 import cn.neeto.stockpot.ui.components.rememberHaptics
 import cn.neeto.stockpot.ui.screens.AccountScreen
+import cn.neeto.stockpot.ui.screens.AiScreen
+import cn.neeto.stockpot.ui.screens.AiSettingsScreen
 import cn.neeto.stockpot.ui.screens.AssetsScreen
 import cn.neeto.stockpot.ui.screens.CategoriesScreen
 import cn.neeto.stockpot.ui.screens.DataScreen
@@ -154,12 +158,21 @@ private data class PotTab(
     val hint: String,
 )
 
+/**
+ * 全部 tab。AI 这一格可以关掉（设置里），关掉之后它连同设置入口一起从底栏消失；
+ * 但序号还按这张全表算——关掉一格不该让别的页面的进出方向反过来。
+ */
 private val tabs = listOf(
     PotTab("overview", "总览", Icons.Outlined.PieChart, Icons.Filled.PieChart, "本地记账 · 登录后可同步到自己的服务器"),
     PotTab("entries", "流水", Icons.Outlined.ReceiptLong, Icons.Filled.ReceiptLong, "每一笔都可以改，也可以删"),
     PotTab("assets", "资产", Icons.Outlined.AccountBalanceWallet, Icons.Filled.AccountBalanceWallet, "账户余额与净资产，余额自己维护"),
+    PotTab("ai", "AI", Icons.Outlined.AutoAwesome, Icons.Outlined.AutoAwesome, "会自己翻账本、算资产、看持仓的助手"),
     PotTab("settings", "设置", Icons.Outlined.Settings, Icons.Filled.Settings, "外观、分类、规则、导入与云同步"),
 )
+
+/** 底栏上真正画哪几格。排序跟 [tabs] 一致，只是少一个。 */
+private fun shownTabs(showAi: Boolean): List<PotTab> =
+    if (showAi) tabs else tabs.filter { it.id != TAB_AI }
 
 /** 压在 tab 之上的页面：导入、项目列表、项目详情、账户添加。 */
 private const val ROUTE_IMPORT = "import"
@@ -180,6 +193,9 @@ private const val ROUTE_DATA = "settings/data"
 private const val ROUTE_REFUNDS = "settings/refunds"
 /** 主题：五套配色各一张缩略图和预设色，深浅也在这一页 */
 private const val ROUTE_THEME = "settings/theme"
+/** AI 的接口、模型、MCP、技能都在这一页 */
+private const val ROUTE_AI_SETTINGS = "settings/ai"
+private const val TAB_AI = "ai"
 private const val STOCK_ACC_PREFIX = "stock-acc/"
 private const val STOCK_DETAIL_PREFIX = "stock/"
 /** 添加 / 编辑持仓：stock-holding/<账户 id>[/<股票 id>]，不带股票 id 就是新建 */
@@ -200,7 +216,7 @@ private fun routeOrder(route: String): Int = when {
     route.startsWith(STOCK_ACC_PREFIX) -> 95
     route == ROUTE_STOCKS -> 94
     route == ROUTE_CATEGORIES || route == ROUTE_RULES || route == ROUTE_DATA ||
-        route == ROUTE_REFUNDS || route == ROUTE_THEME -> 93
+        route == ROUTE_REFUNDS || route == ROUTE_THEME || route == ROUTE_AI_SETTINGS -> 93
     route == ROUTE_ACCOUNT -> 92
     route == ROUTE_TITLE_SWAP -> 91
     route == ROUTE_PROJECTS || route == ROUTE_IMPORT -> 90
@@ -214,7 +230,8 @@ private fun isOverlay(route: String): Boolean =
         route.startsWith(STOCK_DETAIL_PREFIX) || route.startsWith(STOCK_HOLDING_PREFIX) ||
         route == ROUTE_TITLE_SWAP ||
         route == ROUTE_ACCOUNT || route == ROUTE_CATEGORIES || route == ROUTE_RULES ||
-        route == ROUTE_DATA || route == ROUTE_REFUNDS || route == ROUTE_THEME
+        route == ROUTE_DATA || route == ROUTE_REFUNDS || route == ROUTE_THEME ||
+        route == ROUTE_AI_SETTINGS
 
 /** tab 访问轨迹，用来接管返回键：去哪儿的顺序都记着，返回就一步步退。 */
 private const val TRAIL_SEP = "|"
@@ -238,6 +255,8 @@ fun PotRoot(
     // 还在读库 / 正在等第一轮云端对账：这时候的「空」不作数
     val phase by vm.phase.collectAsStateWithLifecycle()
     val prefs by vm.prefs.collectAsStateWithLifecycle()
+    // AI 那一格显不显示存在 AI 自己的设置里（它归 AI 管，不归外观管）
+    val aiPrefs by vm.aiPrefs.collectAsStateWithLifecycle()
     val quotes by vm.quotes.collectAsStateWithLifecycle()
     val quoteBusy by vm.quoteBusy.collectAsStateWithLifecycle()
     val quoteNote by vm.quoteNote.collectAsStateWithLifecycle()
@@ -300,6 +319,8 @@ fun PotRoot(
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
 
     val overlay = isOverlay(route)
+    // 键盘在不在：底栏要不要退场就看它
+    val keyboardOpen = with(LocalDensity.current) { WindowInsets.ime.getBottom(this) } > 0
     val activeTab = tabs.firstOrNull { it.id == route } ?: tabs.first { it.id == lastTab }
     val stockTotals = remember(ledger.stockAccounts, ledger.stocks, quotes, rates) {
         StockMath.totals(ledger.stockAccounts, ledger.stocks, quotes, rates)
@@ -523,6 +544,12 @@ fun PotRoot(
         onLaunchConsumed()
     }
 
+    // 在设置里把 AI 关了，而人正好站在 AI 那一页：底栏上已经没有它的格了，
+    // 留在原地等于走进一间推不开门的房间。送回总览。
+    LaunchedEffect(aiPrefs.showTab) {
+        if (!aiPrefs.showTab && route == TAB_AI) selectTab("overview")
+    }
+
     val stateHolder = rememberSaveableStateHolder()
 
     // 编辑页展开时后面这一页要缩一点：跟 iOS 推一张卡片上来时后面的页面后退一格是同一个意思，
@@ -661,6 +688,17 @@ fun PotRoot(
                                         onOpenWallet = { openWallet(it) },
                                     )
 
+                                    current == "ai" -> AiScreen(
+                                        vm = vm,
+                                        onOpenSettings = { openOverlay(ROUTE_AI_SETTINGS) },
+                                    )
+
+                                    current == ROUTE_AI_SETTINGS -> AiSettingsScreen(
+                                        vm = vm,
+                                        onBack = { popOverlay() },
+                                        onToast = { toast = it },
+                                    )
+
                                     current == "settings" -> SettingsScreen(
                                         vm = vm,
                                         onToast = { toast = it },
@@ -671,6 +709,7 @@ fun PotRoot(
                                         onOpenRefunds = { openOverlay(ROUTE_REFUNDS) },
                                         onOpenData = { openOverlay(ROUTE_DATA) },
                                         onOpenTheme = { openOverlay(ROUTE_THEME) },
+                                        onOpenAi = { openOverlay(ROUTE_AI_SETTINGS) },
                                     )
 
                                     current == ROUTE_THEME -> ThemeScreen(
@@ -1008,7 +1047,9 @@ fun PotRoot(
                 // 免得一页「账号 / 项目详情」底下还压着导航，看着像还没进去。
                 // 选中态沿用 lastTab，退场那 200ms 里高亮不会先跳一下。
                 AnimatedVisibility(
-                    visible = !overlay,
+                    // 键盘弹起来的时候整条让位：正在打字的人不需要切 tab，
+                    // 而它压在输入框下面会把字顶走，AI 页尤其明显
+                    visible = !overlay && !keyboardOpen,
                     enter = slideInVertically(
                         animationSpec = tween(220, easing = FastOutSlowInEasing),
                     ) { height -> height } + fadeIn(tween(160)),
@@ -1019,6 +1060,7 @@ fun PotRoot(
                     label = "bottomBar",
                 ) {
                     PotBottomBar(
+                        items = shownTabs(aiPrefs.showTab),
                         selected = if (overlay) lastTab else route,
                         onSelect = ::selectTab,
                         // 设置页没有「加一笔」这回事，最后一个 tab 就只留导航，胶囊顺势撑满整行；
@@ -1294,6 +1336,7 @@ private val PotBarShape = RoundedCornerShape(percent = 50)
 
 @Composable
 private fun PotBottomBar(
+    items: List<PotTab>,
     selected: String,
     onSelect: (String) -> Unit,
     showAdd: Boolean,
@@ -1302,7 +1345,8 @@ private fun PotBottomBar(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalPotColors.current
-    val index = tabs.indexOfFirst { it.id == selected }.coerceAtLeast(0)
+    // 滑块按「显示出来的这几格」算位置：关掉 AI 之后，设置从第 5 格变成第 4 格
+    val index = items.indexOfFirst { it.id == selected }.coerceAtLeast(0)
     // 滑块位置：切 tab 时从旧槽位滑到新槽位，带一点回弹，跟看盘软件那种手感一致
     val slotPosition by animateFloatAsState(
         targetValue = index.toFloat(),
@@ -1350,7 +1394,7 @@ private fun PotBottomBar(
                 )
                 .padding(PotBarInset),
         ) {
-            val slot = maxWidth / tabs.size
+            val slot = maxWidth / items.size
             Box(
                 modifier = Modifier
                     .offset { IntOffset((slot * slotPosition).roundToPx(), 0) }
@@ -1363,7 +1407,7 @@ private fun PotBottomBar(
                 modifier = Modifier.fillMaxSize(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                tabs.forEach { item ->
+                items.forEach { item ->
                     TabCell(item = item, active = item.id == selected) { onSelect(item.id) }
                 }
             }

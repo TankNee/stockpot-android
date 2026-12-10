@@ -1,0 +1,237 @@
+package cn.neeto.stockpot.core.ai
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/** 流式过程中冒出来的东西。收尾那一条 [Finished] 一定会有，除非被取消。 */
+sealed interface LlmEvent {
+    data class Reasoning(val delta: String) : LlmEvent
+    data class Text(val delta: String) : LlmEvent
+    data class Finished(
+        val content: String,
+        val reasoning: String,
+        val calls: List<WireToolCall>,
+    ) : LlmEvent
+
+    data class Failed(val message: String) : LlmEvent
+}
+
+/**
+ * OpenAI 兼容接口的流式客户端。
+ *
+ * 只有一条路：`POST {base}/chat/completions`，`stream: true`，逐行读 SSE。
+ * 不引第三方 SDK——各家 SDK 都在替你做重试、拼报文、塞默认参数，
+ * 而这里需要的是「原样看得见发生了什么」，出错时能直接告诉用户是 key 错了还是模型名错了。
+ */
+class LlmClient {
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = false
+        // 协议里 content / tool_calls 允许缺省。发成 null 有些服务会当成非法字段
+        explicitNulls = false
+    }
+
+    private val http: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        // 流式的读超时不能设：模型想三十秒才吐第一个字是很正常的事
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
+    fun stream(
+        settings: AiSettings,
+        messages: List<WireMessage>,
+        tools: List<AiTool>,
+    ): Flow<LlmEvent> = callbackFlow {
+        val body = buildBody(settings, messages, tools)
+        val request = Request.Builder()
+            .url(endpoint(settings.baseUrl))
+            .post(body.toString().toRequestBody(JSON_MEDIA))
+            .header("Authorization", "Bearer ${settings.apiKey.trim()}")
+            .header("Accept", "text/event-stream")
+            .build()
+
+        val call = http.newCall(request)
+        val worker = launch(Dispatchers.IO) {
+            val acc = StreamAccumulator()
+            try {
+                call.execute().use { response ->
+                    if (!response.isSuccessful) {
+                        val text = runCatching { response.body?.string() }.getOrNull().orEmpty()
+                        trySend(LlmEvent.Failed(humanHttpError(response.code, text)))
+                        return@use
+                    }
+                    val source = response.body?.source()
+                    if (source == null) {
+                        trySend(LlmEvent.Failed("接口没有返回内容"))
+                        return@use
+                    }
+                    var sawAnything = false
+                    while (currentCoroutineContext().isActive) {
+                        val line = source.readUtf8Line() ?: break
+                        val delta = parseSseLine(line) ?: continue
+                        sawAnything = true
+                        if (delta.error.isNotBlank()) {
+                            trySend(LlmEvent.Failed(delta.error))
+                            return@use
+                        }
+                        if (delta.reasoning.isNotEmpty()) {
+                            acc.apply(delta)
+                            trySend(LlmEvent.Reasoning(delta.reasoning))
+                        }
+                        if (delta.content.isNotEmpty()) {
+                            acc.apply(delta)
+                            trySend(LlmEvent.Text(delta.content))
+                        }
+                        if (delta.calls.isNotEmpty()) acc.apply(delta)
+                        if (delta.done) break
+                    }
+                    if (!sawAnything) {
+                        // 200 但一个 data 行都没有：多半是把流式关掉的服务，或者地址指向了一个网页
+                        trySend(LlmEvent.Failed("接口没按流式回话。检查地址是不是指向了 /chat/completions"))
+                        return@use
+                    }
+                    trySend(LlmEvent.Finished(acc.contentText, acc.reasoningText, acc.toolCalls()))
+                }
+            } catch (e: CancellationException) {
+                // 用户按了停止，不算错
+                throw e
+            } catch (e: IOException) {
+                trySend(LlmEvent.Failed("连不上：${e.message ?: "网络不通"}"))
+            } finally {
+                close()
+            }
+        }
+
+        // 收起这个 flow（切走页面、按停止）时，把还在读的请求一起掐掉，
+        // 否则连接会挂在那儿一直等模型吐字，白白耗流量和电
+        awaitClose {
+            call.cancel()
+            worker.cancel()
+        }
+    }
+
+    /**
+     * 「测试连接」用：发一条最短的、不要流式的请求，只看能不能拿到回话。
+     * 返回 null 表示通了，否则是给人看的原因。
+     */
+    suspend fun ping(settings: AiSettings): String? {
+        val body = buildBody(
+            settings = settings,
+            messages = listOf(WireMessage(role = "user", content = "ping")),
+            tools = emptyList(),
+            streaming = false,
+        )
+        val request = Request.Builder()
+            .url(endpoint(settings.baseUrl))
+            .post(body.toString().toRequestBody(JSON_MEDIA))
+            .header("Authorization", "Bearer ${settings.apiKey.trim()}")
+            .build()
+        return try {
+            http.newCall(request).execute().use { response ->
+                if (response.isSuccessful) {
+                    null
+                } else {
+                    humanHttpError(response.code, runCatching { response.body?.string() }.getOrNull().orEmpty())
+                }
+            }
+        } catch (e: IOException) {
+            "连不上：${e.message ?: "网络不通"}"
+        }
+    }
+
+    /* ------------------------------ 报文 ------------------------------ */
+
+    private fun buildBody(
+        settings: AiSettings,
+        messages: List<WireMessage>,
+        tools: List<AiTool>,
+        /** 流式请求才带 stream 和 stream_options；测试连接走非流式，一收就完 */
+        streaming: Boolean = true,
+    ): JsonObject = buildJsonObject {
+        put("model", settings.model.trim())
+        put("temperature", settings.temperature)
+        if (streaming) {
+            put("stream", true)
+            // 各家对用量的回法不一样，这里不要；少一个字段少一处对不上的地方
+            putJsonObject("stream_options") { put("include_usage", false) }
+        }
+        putJsonArray("messages") {
+            messages.forEach { msg ->
+                add(buildJsonObject {
+                    put("role", msg.role)
+                    // 带工具调用的 assistant 消息没有正文，这时不能写空字符串：
+                    // 有的服务会把它当成「说了句空话」，后面就不肯再调工具了
+                    if (msg.content != null) put("content", msg.content)
+                    msg.tool_calls?.let { calls ->
+                        putJsonArray("tool_calls") {
+                            calls.forEach { call ->
+                                add(buildJsonObject {
+                                    put("id", call.id)
+                                    put("type", call.type)
+                                    putJsonObject("function") {
+                                        put("name", call.function.name)
+                                        put("arguments", call.function.arguments)
+                                    }
+                                })
+                            }
+                        }
+                    }
+                    msg.tool_call_id?.let { put("tool_call_id", it) }
+                    msg.name?.let { put("name", it) }
+                })
+            }
+        }
+        if (tools.isNotEmpty()) {
+            putJsonArray("tools") {
+                tools.forEach { tool ->
+                    add(buildJsonObject {
+                        put("type", "function")
+                        putJsonObject("function") {
+                            put("name", tool.name)
+                            put("description", tool.desc)
+                            putJsonObject("parameters") {
+                                put("type", "object")
+                                put("properties", tool.params)
+                                if (tool.required.isNotEmpty()) {
+                                    putJsonArray("required") { tool.required.forEach { add(it) } }
+                                }
+                            }
+                        }
+                    })
+                }
+            }
+        }
+    }
+
+    private fun endpoint(base: String): String {
+        val trimmed = base.trim().trimEnd('/')
+        return if (trimmed.endsWith("/chat/completions")) trimmed else "$trimmed/chat/completions"
+    }
+
+    private companion object {
+        val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+    }
+}

@@ -40,8 +40,8 @@ android {
         applicationId = "cn.neeto.stockpot"
         minSdk = 26
         targetSdk = 35
-        versionCode = 67
-        versionName = "0.19.23"
+        versionCode = 68
+        versionName = "0.19.24"
         vectorDrawables.useSupportLibrary = true
         buildConfigField("String", "DEFAULT_SERVER", "\"$defaultServer\"")
     }
@@ -69,7 +69,11 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            manifestPlaceholders["usesCleartextTraffic"] = "false"
+            // AI 的接口地址是用户自己填的，本机 Ollama、局域网里的模型服务、自建 MCP
+            // 基本都是 http。这里禁掉明文，等于把「自定义接口」这件事废掉一半。
+            // 放开的同时，设置页对 http:// 开头的地址会明说「密钥是明文传输」——
+            // 风险摆出来让人自己选，比替他挡着然后功能不好用强。
+            manifestPlaceholders["usesCleartextTraffic"] = "true"
             signingConfig = if (hasKeystore) {
                 signingConfigs.getByName("release")
             } else {

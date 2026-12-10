@@ -1,0 +1,576 @@
+package cn.neeto.stockpot.core.ai
+
+import cn.neeto.stockpot.core.data.Fmt
+import cn.neeto.stockpot.core.data.LedgerMath
+import cn.neeto.stockpot.core.model.Ledger
+import cn.neeto.stockpot.core.model.Quote
+import cn.neeto.stockpot.core.model.Rates
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import java.util.concurrent.atomic.AtomicLong
+
+/** 界面要的全部状态。一次只跑一件事，所以一个状态对象就够，不用事件总线。 */
+data class AiState(
+    val messages: List<ChatMessage> = emptyList(),
+    val phase: Phase = Phase.IDLE,
+    /** 正在干什么，显示在输入框上方：翻账单、看持仓… */
+    val activity: String = "",
+    val error: String? = null,
+    val model: String = "",
+    /** 会话已恢复/已保存 */
+    val loaded: Boolean = false,
+) {
+    enum class Phase {
+        IDLE,
+
+        /** 等第一个字 */
+        THINKING,
+
+        /** 正在出字 */
+        STREAMING,
+
+        /** 正在跑工具 */
+        ACTING,
+    }
+
+    val busy: Boolean get() = phase != Phase.IDLE
+}
+
+/**
+ * agent 的心脏。
+ *
+ * 一次问答不是一个请求，而是一小段循环：问模型 → 它要工具 → 在本机跑 → 结果回灌 → 再问，
+ * 直到它不再要工具、把话说完整。界面上看到的一串「翻账单 / 看持仓」就是这段循环的脚印，
+ * 也是它跟聊天机器人最不一样的地方——**它真的去查了**。
+ */
+class AiEngine(
+    private val scope: CoroutineScope,
+    private val settingsStore: AiSettingsStore,
+    private val chatStore: AiChatStore,
+    private val ledgerProvider: () -> Ledger,
+    private val quotesProvider: () -> Map<String, Quote>,
+    private val ratesProvider: () -> Rates,
+) {
+
+    private val llm = LlmClient()
+    private val hub = McpHub()
+    private val ids = AtomicLong(System.currentTimeMillis())
+
+    private val _state = MutableStateFlow(AiState(model = settingsStore.state.value.model))
+    val state: StateFlow<AiState> = _state.asStateFlow()
+
+    private var job: Job? = null
+
+    /** 这两样在会话里不持久化，重启后从界面消息重建 */
+    private var wireHistory: MutableList<WireMessage> = mutableListOf()
+
+    private val ctx = ToolContext(
+        ledger = ledgerProvider,
+        quotes = quotesProvider,
+        rates = ratesProvider,
+        settings = { settingsStore.state.value },
+    )
+
+    init {
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) { chatStore.load() }
+            if (saved.isNotEmpty()) {
+                wireHistory = rebuildWire(saved)
+                _state.value = _state.value.copy(messages = saved, model = settingsStore.state.value.model)
+            }
+            _state.value = _state.value.copy(loaded = true)
+        }
+    }
+
+    /* ------------------------------ 对外动作 ------------------------------ */
+
+    fun send(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || _state.value.busy) return
+        val settings = settingsStore.state.value
+        if (settings.baseUrl.isBlank() || settings.apiKey.isBlank()) {
+            _state.value = _state.value.copy(error = "先去设置里填接口地址和密钥")
+            return
+        }
+
+        val userMessage = ChatMessage(
+            id = nextId("u"),
+            role = ChatMessage.ROLE_USER,
+            blocks = listOf(Block.Text(trimmed)),
+            at = System.currentTimeMillis(),
+        )
+        val reply = ChatMessage(
+            id = nextId("a"),
+            role = ChatMessage.ROLE_ASSISTANT,
+            blocks = emptyList(),
+            at = System.currentTimeMillis(),
+            model = settings.model,
+            status = MsgStatus.STREAMING,
+        )
+        _state.value = _state.value.copy(
+            messages = _state.value.messages + userMessage + reply,
+            error = null,
+            phase = AiState.Phase.THINKING,
+            model = settings.model,
+        )
+        wireHistory += WireMessage(role = "user", content = trimmed)
+
+        job = scope.launch { runLoop(reply.id, settings) }
+    }
+
+    fun stop() {
+        job?.cancel()
+        job = null
+        val messages = _state.value.messages.map { msg ->
+            if (msg.status == MsgStatus.STREAMING) {
+                msg.copy(
+                    status = MsgStatus.CANCELLED,
+                    blocks = msg.blocks.map { block ->
+                        if (block is Block.Tool && block.state == ToolState.RUNNING) {
+                            block.copy(state = ToolState.CANCELLED, summary = "已停止")
+                        } else {
+                            block
+                        }
+                    },
+                )
+            } else {
+                msg
+            }
+        }
+        _state.value = _state.value.copy(messages = messages, phase = AiState.Phase.IDLE, activity = "")
+        persist()
+    }
+
+    /** 重发最后一条用户消息。出错之后最常见的动作就是「再试一次」。 */
+    fun retry() {
+        if (_state.value.busy) return
+        val messages = _state.value.messages
+        val lastUser = messages.lastOrNull { it.isUser } ?: return
+        // 把上一次那轮失败的回答去掉，否则历史里会有两条对着同一个问题
+        val lastUserIndex = messages.indexOf(lastUser)
+        val kept = messages.take(lastUserIndex)
+        _state.value = _state.value.copy(messages = kept, error = null)
+        wireHistory = rebuildWire(kept)
+        send(lastUser.answer)
+    }
+
+    fun newChat() {
+        if (_state.value.busy) stop()
+        _state.value = _state.value.copy(messages = emptyList(), error = null, phase = AiState.Phase.IDLE)
+        wireHistory = mutableListOf()
+        persist()
+    }
+
+    fun clearError() {
+        _state.value = _state.value.copy(error = null)
+    }
+
+    /** 设置里换了接口，把状态里的模型名跟上，界面上显示的才不会还是旧的 */
+    fun syncModel() {
+        _state.value = _state.value.copy(model = settingsStore.state.value.model)
+    }
+
+    suspend fun testConnection(): String? = llm.ping(settingsStore.state.value)
+
+    suspend fun probeMcp(server: McpServer): Pair<Int, String?> = hub.probe(server)
+
+    /* ------------------------------ 循环 ------------------------------ */
+
+    private suspend fun runLoop(replyId: String, settings: AiSettings) {
+        val tools = collectTools(settings)
+        val system = systemPrompt(settings)
+        var rounds = 0
+
+        try {
+            while (true) {
+                val outcome = streamOnce(replyId, settings, system, tools)
+                if (outcome == null) return // 被取消或者已经报错，streamOnce 自己写好了状态
+
+                if (outcome.calls.isEmpty()) {
+                    finish(replyId, MsgStatus.DONE)
+                    return
+                }
+
+                // 模型要调工具但已经绕了太多轮：停手，把控制权交回给人
+                if (rounds >= settings.maxRounds) {
+                    updateReply(replyId) { msg ->
+                        msg.copy(
+                            blocks = msg.blocks + Block.Error("工具调用超过 ${settings.maxRounds} 轮，先停在这里。可以让我少查一点再来一次。"),
+                            status = MsgStatus.FAILED,
+                        )
+                    }
+                    return
+                }
+
+                // 这一轮的 assistant 消息（带 tool_calls）要先回灌，模型才知道「我上一步点了什么」
+                wireHistory += WireMessage(role = "assistant", content = outcome.content, tool_calls = outcome.calls)
+                executeTools(replyId, outcome.calls, tools)
+                rounds++
+                _state.value = _state.value.copy(phase = AiState.Phase.THINKING, activity = "")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            updateReply(replyId) { msg ->
+                msg.copy(
+                    blocks = msg.blocks + Block.Error(e.message ?: "出了点问题"),
+                    status = MsgStatus.FAILED,
+                )
+            }
+            _state.value = _state.value.copy(phase = AiState.Phase.IDLE, activity = "", error = e.message)
+        } finally {
+            persist()
+        }
+    }
+
+    private class RoundOutcome(val content: String, val calls: List<WireToolCall>)
+
+    /**
+     * 跑一轮流式请求，把字打进去。返回这一轮要调的工具；返回 null 表示这轮不该再继续
+     * （被取消、或者接口报错——两种情况都已经写进消息里了）。
+     */
+    private suspend fun streamOnce(
+        replyId: String,
+        settings: AiSettings,
+        system: String,
+        tools: List<AiTool>,
+    ): RoundOutcome? {
+        var content = ""
+        var calls: List<WireToolCall> = emptyList()
+        var reasoningStarted = 0L
+        var reasoningIndex = -1
+        // 正文和思考各自记一个块下标，流式时原地改那一块，而不是每来一个字就新加一块
+        var textIndex = -1
+        var failed: String? = null
+
+        val payload = buildMessages(system, settings)
+        llm.stream(settings, payload, tools).collect { event ->
+            when (event) {
+                is LlmEvent.Reasoning -> {
+                    if (reasoningStarted == 0L) {
+                        reasoningStarted = System.currentTimeMillis()
+                        // 新一轮思考：插一块新的，上一轮的思考留在原处当过程记录
+                        reasoningIndex = appendBlock(
+                            replyId,
+                            Block.Reasoning(text = event.delta, millis = 0),
+                        )
+                    } else {
+                        reasoningIndex = appendToBlock(replyId, reasoningIndex, event.delta)
+                    }
+                    textIndex = -1
+                    _state.value = _state.value.copy(phase = AiState.Phase.THINKING)
+                }
+
+                is LlmEvent.Text -> {
+                    content += event.delta
+                    if (textIndex >= 0) {
+                        textIndex = appendToBlock(replyId, textIndex, event.delta)
+                    } else {
+                        textIndex = appendBlock(replyId, Block.Text(event.delta))
+                    }
+                    _state.value = _state.value.copy(phase = AiState.Phase.STREAMING)
+                }
+
+                is LlmEvent.Finished -> {
+                    content = event.content
+                    calls = event.calls
+                    if (reasoningIndex >= 0 && reasoningStarted > 0L) {
+                        val millis = System.currentTimeMillis() - reasoningStarted
+                        updateBlock(replyId, reasoningIndex) { block ->
+                            (block as? Block.Reasoning)?.copy(millis = millis) ?: block
+                        }
+                    }
+                }
+
+                is LlmEvent.Failed -> failed = event.message
+            }
+        }
+
+        if (failed != null) {
+            updateReply(replyId) { msg ->
+                msg.copy(blocks = msg.blocks + Block.Error(failed), status = MsgStatus.FAILED)
+            }
+            _state.value = _state.value.copy(phase = AiState.Phase.IDLE, activity = "", error = failed)
+            return null
+        }
+        // 一个字都没吐、也没要工具：接口通了但模型哑了，当成失败，别留一条空气泡
+        if (content.isBlank() && calls.isEmpty() && _state.value.messages.any { it.id == replyId && it.blocks.isEmpty() }) {
+            updateReply(replyId) { msg ->
+                msg.copy(
+                    blocks = listOf(Block.Error("模型没有回话。可能这次请求被内容审核拦了，换个说法再试。")),
+                    status = MsgStatus.FAILED,
+                )
+            }
+            _state.value = _state.value.copy(phase = AiState.Phase.IDLE)
+            return null
+        }
+        return RoundOutcome(content, calls)
+    }
+
+    /**
+     * 按顺序跑工具，一个跑完再跑下一个。
+     *
+     * 并行会快一点，但工具之间经常有依赖（先翻账单再算比例），而且界面上一次冒出三张卡
+     * 同时转圈，人根本看不出它到底在干什么。慢一点、看得清，比快一点、看不懂强。
+     */
+    private suspend fun executeTools(replyId: String, calls: List<WireToolCall>, tools: List<AiTool>) {
+        for (call in calls) {
+            val name = call.function.name
+            val tool = tools.firstOrNull { it.name == name }
+            val args = runCatching {
+                Json.parseToJsonElement(call.function.arguments).let { it as? JsonObject }
+            }.getOrNull() ?: JsonObject(emptyMap())
+
+            if (tool == null) {
+                // 模型编了个不存在的工具：告诉它，让它改，不要当场崩
+                val index = appendBlock(
+                    replyId,
+                    Block.Tool(
+                        id = call.id,
+                        name = name,
+                        title = name,
+                        args = call.function.arguments,
+                        result = "没有这个工具",
+                        state = ToolState.FAILED,
+                    ),
+                )
+                updateBlock(replyId, index) { it }
+                wireHistory += WireMessage(role = "tool", content = "没有名为 $name 的工具，可用的是：" +
+                    tools.joinToString("、") { it.name }, tool_call_id = call.id)
+                continue
+            }
+
+            val index = appendBlock(
+                replyId,
+                Block.Tool(id = call.id, name = name, title = stepTitle(tool, args), args = call.function.arguments),
+            )
+            _state.value = _state.value.copy(
+                phase = AiState.Phase.ACTING,
+                activity = activityText(tool),
+            )
+
+            val started = System.currentTimeMillis()
+            val result = try {
+                tool.run(args, ctx)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ToolResult.Fail(e.message ?: "工具执行失败")
+            }
+            val millis = System.currentTimeMillis() - started
+
+            val text = when (result) {
+                is ToolResult.Ok -> result.text
+                is ToolResult.Fail -> "错误：${result.text}"
+            }
+            updateBlock(replyId, index) { block ->
+                (block as? Block.Tool)?.copy(
+                    state = if (result is ToolResult.Ok) ToolState.DONE else ToolState.FAILED,
+                    result = text.take(12000),
+                    summary = when (result) {
+                        is ToolResult.Ok -> result.summary.ifBlank { "完成" }
+                        is ToolResult.Fail -> result.text.take(40)
+                    },
+                    millis = millis,
+                ) ?: block
+            }
+            wireHistory += WireMessage(role = "tool", content = text.take(12000), tool_call_id = call.id)
+        }
+    }
+
+    /* ------------------------------ 消息更新 ------------------------------ */
+
+    private fun appendBlock(replyId: String, block: Block): Int {
+        var index = 0
+        updateReply(replyId) { msg ->
+            index = msg.blocks.size
+            msg.copy(blocks = msg.blocks + block)
+        }
+        return index
+    }
+
+    /** 往指定块后面接字，返回它现在的下标（下标不会变，但流式里统一按返回值传下去） */
+    private fun appendToBlock(replyId: String, index: Int, delta: String): Int {
+        updateBlock(replyId, index) { block ->
+            when (block) {
+                is Block.Text -> block.copy(text = block.text + delta)
+                is Block.Reasoning -> block.copy(text = block.text + delta)
+                else -> block
+            }
+        }
+        return index
+    }
+
+    private fun updateBlock(replyId: String, index: Int, transform: (Block) -> Block) {
+        updateReply(replyId) { msg ->
+            if (index !in msg.blocks.indices) return@updateReply msg
+            msg.copy(blocks = msg.blocks.toMutableList().also { it[index] = transform(it[index]) })
+        }
+    }
+
+    private fun updateReply(replyId: String, transform: (ChatMessage) -> ChatMessage) {
+        val messages = _state.value.messages
+        val index = messages.indexOfFirst { it.id == replyId }
+        if (index < 0) return
+        _state.value = _state.value.copy(
+            messages = messages.toMutableList().also { it[index] = transform(it[index]) },
+        )
+    }
+
+    private fun finish(replyId: String, status: MsgStatus) {
+        updateReply(replyId) { it.copy(status = status) }
+        _state.value = _state.value.copy(phase = AiState.Phase.IDLE, activity = "", error = null)
+        // 这一轮的最终回答进历史；中间的思考已经在一句话里体现，不用再带
+        val answer = _state.value.messages.firstOrNull { it.id == replyId }?.answer.orEmpty()
+        if (answer.isNotBlank()) wireHistory += WireMessage(role = "assistant", content = answer)
+        persist()
+    }
+
+    private fun persist() {
+        val messages = _state.value.messages
+        if (messages.isEmpty()) return
+        val snapshot = messages.takeLast(60)
+        scope.launch(Dispatchers.IO) { chatStore.save(snapshot) }
+    }
+
+    private fun nextId(prefix: String): String = "${prefix}_${ids.incrementAndGet()}"
+
+    /* ------------------------------ 提示词 ------------------------------ */
+
+    private fun buildMessages(system: String, settings: AiSettings): List<WireMessage> {
+        val history = wireHistory.takeLast(settings.historyTurns.coerceIn(2, 40))
+        return listOf(WireMessage(role = "system", content = system)) + history
+    }
+
+    private fun rebuildWire(messages: List<ChatMessage>): MutableList<WireMessage> {
+        val wire = mutableListOf<WireMessage>()
+        messages.forEach { msg ->
+            when {
+                msg.isUser -> wire += WireMessage(role = "user", content = msg.answer)
+                msg.status == MsgStatus.DONE && msg.answer.isNotBlank() ->
+                    wire += WireMessage(role = "assistant", content = msg.answer)
+            }
+        }
+        return wire
+    }
+
+    /**
+     * 人设。写得具体一点，模型才不容易跑偏成「万能助手」：
+     * 这里没有通用工具，只有一个人的账本。
+     */
+    private fun systemPrompt(settings: AiSettings): String {
+        val ledger = ledgerProvider()
+        val month = LedgerMath.latestMonth(ledger.entries, Fmt.currentMonth())
+        val summary = LedgerMath.summarize(ledger.entries, month)
+        val skills = AiSkills.catalog(settings.skills)
+
+        return buildString {
+            appendLine("你是 Stockpot 里的记账助手，住在用户自己的账本里。今天是 ${Fmt.today()}。")
+            appendLine()
+            appendLine("## 怎么说话")
+            appendLine("- 像一个熟悉这份账本的人，不客套、不说「我来帮您」。")
+            appendLine("- 先给结论再给解释。查账问题两三句话说完，需要细节时再展开。")
+            appendLine("- 金额一律用元，两位小数。支出说「花了」，收入说「进了」。")
+            appendLine("- 不要罗列你调了哪些工具、也不要复述工具返回的原文，用户看得到过程卡。")
+            appendLine("- 不知道就说不知道。工具没返回的数字，一个都不要编。")
+            appendLine()
+            appendLine("## 怎么干活")
+            appendLine("- 任何具体数字都必须来自工具。问「这个月花了多少」先调 summarize_month；问某笔消费调 search_entries。")
+            appendLine("- 一次查不全就多查几次：先看汇总，再钻进最大的那个分类。这是正常的，别偷懒。")
+            appendLine("- 账本里查得到的事，不要上网搜；账本里没有的（行情、政策、汇率）才用 web_search。")
+            appendLine("- 你不能改账本：没有增删改记录的权限。用户要记账时，告诉他点右下角的加号。")
+            appendLine()
+            appendLine("## 这份账本")
+            appendLine(LedgerTools.coverage(ledger))
+            appendLine(
+                "$month 概况：支出 ${Fmt.yuan(summary.expense)}，收入 ${Fmt.yuan(summary.income)}，" +
+                    "结余 ${Fmt.yuan(summary.net)}。",
+            )
+            if (skills.isNotBlank()) {
+                appendLine()
+                appendLine("## 技能（对得上就先用 load_skill 取手册再动手）")
+                appendLine(skills)
+            }
+            if (settings.extraPrompt.isNotBlank()) {
+                appendLine()
+                appendLine("## 用户自己加的规矩")
+                appendLine(settings.extraPrompt.trim())
+            }
+        }
+    }
+
+    /* ------------------------------ 工具拼装 ------------------------------ */
+
+    private suspend fun collectTools(settings: AiSettings): List<AiTool> {
+        val tools = mutableListOf<AiTool>()
+        tools += LedgerTools.all(ctx)
+        if (settings.webSearch && settings.searchKey.isNotBlank()) {
+            tools += WebTools.all()
+        }
+        tools += loadSkillTool(settings.skills)
+        tools += hub.tools(settings.mcpServers)
+        return tools
+    }
+
+    /**
+     * 技能目录已经在系统提示里了，这个工具只负责「把那一篇的正文取过来」。
+     * 相比一次性把所有手册塞进提示，省下的上下文够多查两轮账。
+     */
+    private fun loadSkillTool(enabled: Set<String>): AiTool = AiTool(
+        name = "load_skill",
+        title = "取技能手册",
+        desc = "按 id 取一篇技能手册（怎么把这个活干好）。系统提示里列了有哪些。",
+        params = buildJsonObject {
+            putJsonObject("skill") {
+                put("type", "string")
+                put("description", "技能 id")
+                if (enabled.isNotEmpty()) {
+                    put("enum", buildJsonArray { enabled.sorted().forEach { add(it) } })
+                }
+            }
+        },
+        required = listOf("skill"),
+        kind = ToolKind.SKILL,
+        run = { args, _ ->
+            val id = args["skill"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val skill = AiSkills.byId(id)
+            when {
+                skill == null -> ToolResult.Fail("没有这个技能。可用的是：${enabled.joinToString("、")}")
+                skill.id !in enabled -> ToolResult.Fail("这个技能没打开。")
+                else -> ToolResult.Ok(skill.body, "${skill.name} 手册")
+            }
+        },
+    )
+
+    /** 工具卡标题：带上最关键的参数，一眼能看出它去查了什么 */
+    private fun stepTitle(tool: AiTool, args: JsonObject): String {
+        val keys = listOf("query", "category", "month", "account", "kind", "skill", "url", "name")
+        val hint = keys.firstNotNullOfOrNull { key ->
+            args[key]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        }
+        return if (hint != null) "${tool.title} · ${hint.take(20)}" else tool.title
+    }
+
+    private fun activityText(tool: AiTool): String = when (tool.kind) {
+        ToolKind.LOCAL -> "正在翻账本…"
+        ToolKind.WEB -> "正在上网查…"
+        ToolKind.MCP -> "正在调 ${tool.title}…"
+        ToolKind.SKILL -> "正在翻手册…"
+    }
+}

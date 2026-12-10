@@ -6,6 +6,9 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import cn.neeto.stockpot.PotApp
+import cn.neeto.stockpot.core.ai.AiChatStore
+import cn.neeto.stockpot.core.ai.AiEngine
+import cn.neeto.stockpot.core.ai.AiSettings
 import cn.neeto.stockpot.core.data.EntryInput
 import cn.neeto.stockpot.core.data.Fmt
 import cn.neeto.stockpot.core.data.LedgerOps
@@ -348,7 +351,6 @@ class PotViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _quotes = MutableStateFlow<Map<String, Quote>>(emptyMap())
     val quotes: StateFlow<Map<String, Quote>> = _quotes
-
     private val _quoteBusy = MutableStateFlow(false)
     val quoteBusy: StateFlow<Boolean> = _quoteBusy
 
@@ -545,6 +547,34 @@ class PotViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 退到后台时把内存里的账本立刻落盘，不等防抖。 */
     fun flush() = store.flushBlocking()
+
+    /* -------------------------------- AI -------------------------------- */
+
+    private val aiSettingsStore = pot.aiSettings
+
+    /** AI 的接口设置；设置页读它，改它直接落盘 */
+    val aiPrefs = aiSettingsStore.state
+
+    /**
+     * 对话引擎。`by lazy` 是因为它的初始化要读会话存档——
+     * 装了这个 App 但一次没打开过 AI 页的人，不该在启动时就付这份 IO。
+     */
+    val ai: AiEngine by lazy {
+        AiEngine(
+            scope = viewModelScope,
+            settingsStore = aiSettingsStore,
+            chatStore = AiChatStore(getApplication()),
+            ledgerProvider = { store.data.value },
+            quotesProvider = { _quotes.value },
+            ratesProvider = { _rates.value },
+        )
+    }
+
+    fun updateAi(block: (AiSettings) -> AiSettings) {
+        aiSettingsStore.update(block)
+        // 换了接口，正在显示的模型名要跟上；`send` 时会再同步一次
+        ai.syncModel()
+    }
 
     override fun onCleared() {
         store.flushAsync()

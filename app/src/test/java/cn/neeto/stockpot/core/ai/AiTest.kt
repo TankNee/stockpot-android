@@ -1,0 +1,219 @@
+package cn.neeto.stockpot.core.ai
+
+import cn.neeto.stockpot.core.model.Entry
+import cn.neeto.stockpot.core.model.Holding
+import cn.neeto.stockpot.core.model.Kind
+import cn.neeto.stockpot.core.model.Ledger
+import cn.neeto.stockpot.core.model.Rates
+import cn.neeto.stockpot.core.model.Stock
+import cn.neeto.stockpot.core.model.StockAccount
+import cn.neeto.stockpot.core.model.Wallet
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * AI 这一层的单测：只测「喂进去什么、吐出来什么」的纯逻辑。
+ * 网络、界面、MCP 握手都不在这儿——那些得靠真机跑，但拼报文和筛账这两件事必须先钉住：
+ * 报错的时候最贵的不是修一次，是不知道错在哪儿。
+ */
+class AiTest {
+
+    /* ------------------------------ SSE ------------------------------ */
+
+    @Test
+    fun `正文和思考分开收`() {
+        val acc = StreamAccumulator()
+        listOf(
+            """data: {"choices":[{"delta":{"reasoning_content":"先看"}}]}""",
+            """data: {"choices":[{"delta":{"reasoning_content":"账单"}}]}""",
+            """data: {"choices":[{"delta":{"content":"这个月"}}]}""",
+            """data: {"choices":[{"delta":{"content":"花了 1200"}}]}""",
+        ).forEach { line -> parseSseLine(line)?.let(acc::apply) }
+
+        assertEquals("先看账单", acc.reasoningText)
+        assertEquals("这个月花了 1200", acc.contentText)
+        assertTrue(acc.toolCalls().isEmpty())
+    }
+
+    @Test
+    fun `工具调用的参数是分片来的 要按 index 拼回去`() {
+        val acc = StreamAccumulator()
+        listOf(
+            """data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a","function":{"name":"search_entries","arguments":"{\"query\":"}}]}}]}""",
+            """data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"咖啡\""}}]}}]}""",
+            """data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]}}]}""",
+        ).forEach { line -> parseSseLine(line)?.let(acc::apply) }
+
+        val calls = acc.toolCalls()
+        assertEquals(1, calls.size)
+        assertEquals("search_entries", calls[0].function.name)
+        assertEquals("call_a", calls[0].id)
+        // 拼出来的必须是一段合法 JSON——拼错一位，模型下一轮就会收到半截参数
+        val args = Json.parseToJsonElement(calls[0].function.arguments).jsonObject
+        assertEquals("咖啡", args["query"].toString().trim('"'))
+    }
+
+    @Test
+    fun `同一条回复里两个工具调用不会串台`() {
+        val acc = StreamAccumulator()
+        listOf(
+            """data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"list_accounts","arguments":"{}"}}]}}]}""",
+            """data: {"choices":[{"delta":{"tool_calls":[{"index":1,"id":"b","function":{"name":"net_worth","arguments":"{}"}}]}}]}""",
+        ).forEach { line -> parseSseLine(line)?.let(acc::apply) }
+
+        val calls = acc.toolCalls()
+        assertEquals(listOf("list_accounts", "net_worth"), calls.map { it.function.name })
+    }
+
+    @Test
+    fun `DONE 标记和非 data 行都被跳过`() {
+        assertNull(parseSseLine("event: message"))
+        assertNull(parseSseLine(": heartbeat"))
+        assertNull(parseSseLine(""))
+        assertEquals(true, parseSseLine("data: [DONE]")?.done)
+    }
+
+    @Test
+    fun `网关把错误塞在流里 也要认出来`() {
+        val delta = parseSseLine("""data: {"error":{"message":"model not found"}}""")
+        assertEquals("model not found", delta?.error)
+    }
+
+    @Test
+    fun `HTTP 错误翻成人话`() {
+        assertTrue(humanHttpError(401, "{}").contains("密钥"))
+        assertTrue(humanHttpError(404, "{}").contains("/v1"))
+        assertTrue(humanHttpError(429, "{}").contains("限流"))
+        // 服务端给了具体原因就带上，别只报个码
+        assertTrue(humanHttpError(400, """{"error":{"message":"bad model"}}""").contains("bad model"))
+    }
+
+    /* ------------------------------ 查账 ------------------------------ */
+
+    private fun ledger(): Ledger = Ledger(
+        entries = listOf(
+            Entry(
+                id = "e1", date = "2026-12-01", kind = Kind.EXPENSE, amount = 3_850,
+                category = "餐饮/外卖", counterparty = "美团", note = "午饭",
+            ),
+            Entry(
+                id = "e2", date = "2026-12-03", kind = Kind.EXPENSE, amount = 12_000,
+                category = "餐饮/堂食", counterparty = "海底捞",
+            ),
+            Entry(
+                id = "e3", date = "2026-12-05", kind = Kind.EXPENSE, amount = 60_000,
+                category = "数码", counterparty = "京东", note = "耳机",
+            ),
+            Entry(
+                id = "e4", date = "2026-11-20", kind = Kind.EXPENSE, amount = 9_900,
+                category = "餐饮/外卖", counterparty = "美团",
+            ),
+            Entry(
+                id = "e5", date = "2026-12-10", kind = Kind.INCOME, amount = 2_000_000,
+                category = "工资", counterparty = "公司",
+            ),
+        ),
+        wallets = listOf(
+            Wallet(id = "w1", name = "招商银行", kind = "debit", balance = 4_386_500),
+            Wallet(id = "w2", name = "信用卡", kind = "credit", balance = -320_000),
+        ),
+        stocks = listOf(Stock(id = "sh600519", code = "600519", name = "贵州茅台")),
+        stockAccounts = listOf(
+            StockAccount(
+                id = "a1", name = "华泰", cash = 500_000,
+                entries = mapOf("sh600519" to Holding(costE4 = 150_000, shares = 100.0)),
+            ),
+        ),
+    )
+
+    private fun context(ledger: Ledger) = ToolContext(
+        ledger = { ledger },
+        quotes = { emptyMap() },
+        rates = { Rates() },
+        settings = { AiSettings() },
+    )
+
+    private fun tool(name: String, ledger: Ledger = ledger()): Pair<AiTool, ToolContext> {
+        val ctx = context(ledger)
+        return LedgerTools.all(ctx).first { it.name == name } to ctx
+    }
+
+    private fun args(raw: String) = Json.parseToJsonElement(raw).jsonObject
+
+    @Test
+    fun `翻账单 按关键词和月份筛`() = runBlocking {
+        val (tool, ctx) = tool("search_entries")
+        val result = tool.run(args("""{"query":"美团","month":"2026-12"}"""), ctx) as ToolResult.Ok
+        // 账本里金额是分：3850 分 = 38.50 元
+        assertTrue(result.text.contains("38.50"))
+        // 11 月那笔同商户的（99.00 元）不该进来
+        assertTrue(!result.text.contains("99.00"))
+        assertTrue(result.summary.contains("1 笔"))
+    }
+
+    @Test
+    fun `翻账单 金额下限是元 换算成分再比`() = runBlocking {
+        val (tool, ctx) = tool("search_entries")
+        val result = tool.run(args("""{"min_yuan":500,"month":"2026-12"}"""), ctx) as ToolResult.Ok
+        // 600 元的耳机命中，38.5 和 120 的不该出现
+        assertTrue(result.text.contains("600.00"))
+        assertTrue(!result.text.contains("38.50"))
+        assertTrue(!result.text.contains("120.00"))
+    }
+
+    @Test
+    fun `月度汇总 收入支出结余都对得上`() = runBlocking {
+        val (tool, ctx) = tool("summarize_month")
+        val result = tool.run(args("""{"month":"2026-12"}"""), ctx) as ToolResult.Ok
+        // 支出 = 38.5 + 120 + 600 = 758.5，收入 20000
+        assertTrue(result.text.contains("¥758.50"))
+        assertTrue(result.text.contains("¥20,000.00"))
+        assertTrue(result.text.contains("¥19,241.50"))
+        assertTrue(result.text.contains("餐饮"))
+    }
+
+    @Test
+    fun `净资产 信用卡欠款算负债`() = runBlocking {
+        val (tool, ctx) = tool("net_worth")
+        val result = tool.run(args("{}"), ctx) as ToolResult.Ok
+        // 资产 = 43865 + (茅台按成本 1500 + 现金 5000) = 50365；负债 3200
+        assertTrue(result.text.contains("¥3,200.00"))
+        assertTrue(result.text.contains("净资产"))
+    }
+
+    @Test
+    fun `持仓汇总把券商账户里的现金也算上`() = runBlocking {
+        val (tool, ctx) = tool("stock_portfolio")
+        val result = tool.run(args("{}"), ctx) as ToolResult.Ok
+        assertTrue(result.text.contains("现金 ¥5,000.00"))
+        assertTrue(result.text.contains("贵州茅台"))
+    }
+
+    @Test
+    fun `没配接口时联网工具自己就拒绝`() = runBlocking {
+        val ctx = context(ledger())
+        val search = WebTools.all().first { it.name == "web_search" }
+        val result = search.run(args("""{"query":"金价"}"""), ctx) as ToolResult.Fail
+        assertTrue(result.text.contains("没打开"))
+    }
+
+    /* ------------------------------ 网页 ------------------------------ */
+
+    @Test
+    fun `抓下来的网页去掉标签和脚本`() {
+        val html = """
+            <html><head><title>x</title><style>body{color:red}</style></head>
+            <body><script>alert(1)</script><h1>标题</h1><p>正文&nbsp;内容</p></body></html>
+        """.trimIndent()
+        val text = WebTools.htmlToText(html)
+        assertTrue(text.contains("标题"))
+        assertTrue(text.contains("正文 内容"))
+        assertTrue(!text.contains("alert"))
+        assertTrue(!text.contains("color:red"))
+    }
+}
