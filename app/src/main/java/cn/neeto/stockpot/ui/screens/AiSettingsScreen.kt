@@ -366,9 +366,10 @@ fun AiSettingsScreen(
                                 )
                                 Spacer(Modifier.height(5.dp))
                                 Text(
-                                    "用上面那个接口地址和密钥。先按名字直接调模型；被拒就自动走 " +
-                                        "OpenAI 的 responses + web_search。名字各网关不一样：" +
-                                        "DeepSeek 那边是 deepseek-v3-search，阿里那几家是 qwen3.5-plus-search。",
+                                    "用上面那个接口地址和密钥。先按名字直接调模型，不行自动走 " +
+                                        "responses + web_search；名字不存在还会自己换一个能用的记下来。" +
+                                        "名字各网关不一样：DeepSeek 那边是 deepseek-v3-search，" +
+                                        "阿里那几家是 qwen3.5-plus-search。",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = colors.ink3,
                                     lineHeight = 16.sp,

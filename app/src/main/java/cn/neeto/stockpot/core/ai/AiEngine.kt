@@ -146,6 +146,12 @@ class AiEngine(
             )
         },
         write = ledgerWriter,
+        onSearchModelResolved = { model ->
+            // 试出来的那个名字存回去：用户下次进来看到的就是能用的，不用再猜
+            if (settingsStore.state.value.searchModel != model) {
+                settingsStore.update { it.copy(searchModel = model) }
+            }
+        },
         quotes = quotesProvider,
         rates = ratesProvider,
         settings = { settingsStore.state.value },

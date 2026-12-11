@@ -46,7 +46,7 @@ object WebTools {
      */
     private val slowHttp = http.newBuilder()
         .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(90, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
         .build()
 
     fun all(): List<AiTool> = listOf(
@@ -60,7 +60,8 @@ object WebTools {
         name = "web_search",
         title = "上网搜",
         desc = "搜网上的公开信息：行情、政策、某家店的口碑、汇率、财经新闻。" +
-            "账本里没有的事（比如今天金价多少）才用它，账本里有的先用翻账单。",
+            "账本里没有的事（比如今天金价多少）才用它，账本里有的先用翻账单。" +
+            "搜一次要几十秒：同一个意思别连着搜三遍，失败了换个说法或者直接告诉用户搜索没通。",
         params = buildJsonObject {
             putJsonObject("query") {
                 put("type", "string")
@@ -87,7 +88,7 @@ object WebTools {
             val limit = ((args["max_results"] ?: args["limit"])?.jsonPrimitive?.contentOrNull
                 ?.toIntOrNull() ?: 5).coerceIn(1, 8)
             if (settings.searchProvider == SEARCH_DEEPSEEK) {
-                searchByModel(settings, query)
+                searchByModel(settings, query, ctx.onSearchModelResolved)
             } else {
                 search(settings, query, limit)
             }
@@ -95,31 +96,64 @@ object WebTools {
     )
 
     /**
-     * 用「带搜索的模型」去搜，两条路都试。
+     * 用「带搜索的模型」去搜。
      *
-     * 一是 `chat/completions` 直接点一个 `-search` 模型：搜索在服务端做完，
-     * 回来的就是摘要，最省事。二是 OpenAI 的 `responses` 接口带 `web_search` 工具：
-     * 有的网关（比如阿里那几家模型）只在这个口子上放搜索。
+     * 两条路都试：`chat/completions` 直接点一个 `-search` 模型（搜索在服务端做完），
+     * 不行再走 OpenAI 的 `responses` + `web_search`（有的网关只在这个口子上放搜索）。
      *
-     * 先走第一条，被拒（模型不存在 / 说搜索只支持 responses）再走第二条。
-     * 两条都失败就把两句话都带回去，别让人对着一个 403 猜。
+     * 还有第三个坑：网关的模型清单里写着一个名字，实际却没有权限（403 Model does not exist）。
+     * 所以名字试不通就按候选名单换一个，试通了把名字记回设置——下次不用再走这一圈。
      */
-    private suspend fun searchByModel(settings: AiSettings, query: String): ToolResult {
-        val chat = tryChatSearch(settings, query)
-        if (chat is ToolResult.Ok) return chat
-        val responses = tryResponsesSearch(settings, query)
-        if (responses is ToolResult.Ok) return responses
-        val first = (chat as? ToolResult.Fail)?.text.orEmpty()
-        val second = (responses as? ToolResult.Fail)?.text.orEmpty()
+    private suspend fun searchByModel(
+        settings: AiSettings,
+        query: String,
+        onResolved: ((String) -> Unit)?,
+    ): ToolResult {
+        val reasons = mutableListOf<String>()
+        for (model in candidateModels(settings.searchModel)) {
+            val chat = tryChatSearch(settings, model, query)
+            if (chat is ToolResult.Ok) {
+                onResolved?.invoke(model)
+                return chat
+            }
+            val responses = tryResponsesSearch(settings, model, query)
+            if (responses is ToolResult.Ok) {
+                onResolved?.invoke(model)
+                return responses
+            }
+            val reason = (responses as? ToolResult.Fail)?.text.orEmpty()
+            reasons += "$model：${reason.take(90)}"
+            // 只有「这个名字不存在 / 没权限」才值得换下一个；超时、断网换名字也没用
+            val missingName = looksLikeMissingModel(
+                reason + " " + ((chat as? ToolResult.Fail)?.text.orEmpty()),
+            )
+            if (!missingName) break
+        }
         return ToolResult.Fail(
-            "搜索没通。chat 接口：${first.take(120)}；responses 接口：${second.take(120)}。" +
-                "换个这个接口真的支持的搜索模型再试（有的网关上叫 qwen3.5-plus-search）。",
+            "搜索没通。试过的模型：" + reasons.joinToString("；") +
+                "。去设置里换一个这个接口真的支持的搜索模型。",
         )
     }
 
-    private suspend fun tryChatSearch(settings: AiSettings, query: String): ToolResult =
+    /** 先把用户填的试一遍，再按常见名字挨个试。多试几次不亏：被拒只要一秒左右 */
+    private fun candidateModels(configured: String): List<String> =
+        (listOf(configured.trim()) + FALLBACK_SEARCH_MODELS)
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(4)
+
+    private fun looksLikeMissingModel(reason: String): Boolean {
+        val text = reason.lowercase()
+        return "does not exist" in text ||
+            "not exist" in text ||
+            "permission_error" in text ||
+            "no permission" in text ||
+            "model_not_found" in text ||
+            "invalid model" in text
+    }
+
+    private suspend fun tryChatSearch(settings: AiSettings, model: String, query: String): ToolResult =
         withContext(Dispatchers.IO) {
-            val model = settings.searchModel.trim().ifBlank { "deepseek-v3-search" }
             val request = runCatching {
                 Request.Builder()
                     .url(completionsUrl(settings.baseUrl))
@@ -159,9 +193,8 @@ object WebTools {
             }
         }
 
-    private suspend fun tryResponsesSearch(settings: AiSettings, query: String): ToolResult =
+    private suspend fun tryResponsesSearch(settings: AiSettings, model: String, query: String): ToolResult =
         withContext(Dispatchers.IO) {
-            val model = settings.searchModel.trim().ifBlank { "deepseek-v3-search" }
             val base = settings.baseUrl.trim().trimEnd('/').removeSuffix("/chat/completions")
             val request = runCatching {
                 Request.Builder()
@@ -189,7 +222,7 @@ object WebTools {
                     val text = runCatching {
                         val root = json.parseToJsonElement(body).jsonObject
                         val items = root["output"]?.jsonArray.orEmpty()
-                        items.mapNotNull { element ->
+                        val answer = items.mapNotNull { element ->
                             val item = element.jsonObject
                             if (item["type"]?.jsonPrimitive?.contentOrNull != "message") return@mapNotNull null
                             item["content"]?.jsonArray?.mapNotNull { part ->
@@ -201,6 +234,16 @@ object WebTools {
                                 }
                             }?.joinToString("\n")
                         }.joinToString("\n").trim()
+                        // 有些时候只有 reasoning 的 summary，没有正式回答：
+                        // 残也比空强，至少让人知道它搜到了什么
+                        answer.ifBlank {
+                            items.mapNotNull { element ->
+                                val item = element.jsonObject
+                                item["summary"]?.jsonArray?.mapNotNull { part ->
+                                    part.jsonObject["text"]?.jsonPrimitive?.contentOrNull
+                                }?.joinToString("\n")
+                            }.joinToString("\n").trim()
+                        }
                     }.getOrNull()
                     if (text.isNullOrBlank()) ToolResult.Fail("搜索模型没给结果")
                     else ToolResult.Ok(text, "查了 $model · web_search")
@@ -223,6 +266,13 @@ object WebTools {
         val trimmed = base.trim().trimEnd('/')
         return if (trimmed.endsWith("/chat/completions")) trimmed else "$trimmed/chat/completions"
     }
+
+    /** 试不通时挨个试的名字。第一个是大多数网关都放行的那个 */
+    private val FALLBACK_SEARCH_MODELS = listOf(
+        "qwen3.5-plus-search",
+        "qwen3.5-plus",
+        "deepseek-v3-search",
+    )
 
     private const val SEARCH_PROMPT =
         "你是搜索助手。用一句话给出事实性结论，带上数字、日期和出处；查不到就直说查不到，不要编。不超过 200 字。"

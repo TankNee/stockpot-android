@@ -134,7 +134,6 @@ fun AiScreen(
     val density = LocalDensity.current
     // 键盘弹起来的时候底栏会自动让位（见 PotRoot），输入框也就跟着落到键盘上沿
     val imeDp = with(density) { WindowInsets.ime.getBottom(this).toDp() }
-    val keyboardOpen = imeDp > 0.dp
 
     // 待发送的附件。发送之后清空；没发就离开这页也不该留着，所以不放 rememberSaveable
     var pending by remember { mutableStateOf<List<AiAttachment>>(emptyList()) }
@@ -175,9 +174,7 @@ fun AiScreen(
             busy = state.busy,
             activity = state.activity,
             enabled = configured,
-            keyboardOpen = keyboardOpen,
             imeDp = imeDp,
-            model = settings.model,
             attachments = pending,
             onAttach = { attachSheet = true },
             onRemove = { att ->
@@ -714,9 +711,7 @@ private fun AiComposer(
     busy: Boolean,
     activity: String,
     enabled: Boolean,
-    keyboardOpen: Boolean,
     imeDp: androidx.compose.ui.unit.Dp,
-    model: String,
     attachments: List<AiAttachment> = emptyList(),
     onAttach: () -> Unit = {},
     onRemove: (AiAttachment) -> Unit = {},
@@ -742,13 +737,12 @@ private fun AiComposer(
     // 不再自己算动画——键盘收起时 ime 是一路变小的，这个值跟着连续变小，
     // 输入框就是一路落到底栏上方，不会先掉到最底再抬回来（那是两段动画抢出来的）
     val navDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val barSpace = 76.dp + navDp
-    val liftTarget = maxOf(imeDp + 8.dp, barSpace)
-    val lift by animateDpAsState(
-        targetValue = liftTarget,
-        animationSpec = tween(120, easing = FastOutSlowInEasing),
-        label = "composerLift",
-    )
+    // 76 = 底栏自身高度，再留 8 让输入框和它之间有点缝
+    val barSpace = 84.dp + navDp
+    // 直接跟，不做动画：键盘弹起/收起时 ime 采样本就是逐帧变的，
+    // 再叠一层 tween 只会让输入框慢半拍——弹起时"延迟出现"，收起时"慢慢往下爬"。
+    // 系统给的曲线已经够顺，手动再补一段就是画蛇添足
+    val lift = maxOf(imeDp + 8.dp, barSpace)
 
     Column(
         modifier = Modifier
@@ -866,22 +860,6 @@ private fun AiComposer(
             )
         }
 
-        // 打字的时候把脚注收掉：它挤在键盘上沿既看不见又占地
-        AnimatedVisibility(
-            visible = !keyboardOpen,
-            enter = fadeIn(tween(120)),
-            exit = fadeOut(tween(90)),
-        ) {
-            Text(
-                text = model.ifBlank { "未配置" } + " · 只在需要时才查账，账本不外传",
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.ink3.copy(alpha = 0.55f),
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-            )
-        }
     }
 }
 

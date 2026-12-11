@@ -196,6 +196,8 @@ class ToolContext(
     val ledger: () -> cn.neeto.stockpot.core.model.Ledger,
     /** 记忆；没接就是空实现，工具会自己说「现在记不了」 */
     val memory: AiMemoryAccess? = null,
+    /** 搜索模型试出来能用了：把名字记回设置，下次不用再试一遍 */
+    val onSearchModelResolved: ((String) -> Unit)? = null,
     /** 把改好的账本存回去。写工具用它，读工具永远不碰 */
     val write: ((cn.neeto.stockpot.core.model.Ledger) -> Unit)? = null,
     val quotes: () -> Map<String, cn.neeto.stockpot.core.model.Quote>,
