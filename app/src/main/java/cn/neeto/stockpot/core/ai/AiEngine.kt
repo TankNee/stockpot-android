@@ -188,6 +188,9 @@ class AiEngine(
 
     suspend fun testConnection(): String? = llm.ping(settingsStore.state.value)
 
+    /** 从接口自己的 /v1/models 里取可选模型：名字各家长得不一样，挑比猜准 */
+    suspend fun listModels(): Pair<List<String>, String?> = llm.models(settingsStore.state.value)
+
     suspend fun probeMcp(server: McpServer): Pair<Int, String?> = hub.probe(server)
 
     /* ------------------------------ 循环 ------------------------------ */

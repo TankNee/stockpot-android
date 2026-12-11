@@ -8,11 +8,16 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -171,23 +176,71 @@ class LlmClient {
                 .header("Authorization", "Bearer ${settings.apiKey.trim()}")
                 .build()
         }.getOrNull() ?: return ADDRESS_BROKEN
-        return try {
-            http.newCall(request).execute().use { response ->
-                if (response.isSuccessful) {
-                    null
-                } else {
-                    humanHttpError(response.code, runCatching { response.body?.string() }.getOrNull().orEmpty())
+        // execute() 是阻塞的，必须挪到 IO 线程。调用方是界面上的 rememberCoroutineScope，
+        // 那个协程跑在主线程，直接在这儿阻塞会抛 NetworkOnMainThreadException
+        return withContext(Dispatchers.IO) {
+            try {
+                http.newCall(request).execute().use { response ->
+                    if (response.isSuccessful) {
+                        null
+                    } else {
+                        humanHttpError(response.code, runCatching { response.body?.string() }.getOrNull().orEmpty())
+                    }
                 }
+            } catch (e: IOException) {
+                "连不上：${e.message ?: "网络不通"}"
+            } catch (e: Exception) {
+                // 兜底：地址格式怪、证书不对、系统 DNS 抛了没见过的异常，都不该让 App 退出去
+                "请求没发出去：${e.message ?: e.javaClass.simpleName}"
             }
-        } catch (e: IOException) {
-            "连不上：${e.message ?: "网络不通"}"
-        } catch (e: Exception) {
-            // 兜底：地址格式怪、证书不对、系统 DNS 抛了没见过的异常，都不该让 App 退出去
-            "请求没发出去：${e.message ?: e.javaClass.simpleName}"
         }
     }
 
     /* ------------------------------ 报文 ------------------------------ */
+
+    /**
+     * 「从接口取模型列表」用：`GET {base}/models`。
+     *
+     * 各家网关的名字差得离谱（同一个 DeepSeek Flash，有的叫 `deepseek-flash`，
+     * 有的叫 `deepseek/deepseek-v4.1-flash`），让用户手打基本靠猜。
+     * 直接从它自己的清单里挑，比任何提示都准。
+     */
+    suspend fun models(settings: AiSettings): Pair<List<String>, String?> = withContext(Dispatchers.IO) {
+        val base = settings.baseUrl.trim()
+        if (base.isBlank()) return@withContext emptyList<String>() to "先填接口地址"
+
+        val url = if (base.endsWith("/chat/completions", true)) {
+            base.dropLast("/chat/completions".length).trimEnd('/') + "/models"
+        } else {
+            base.trimEnd('/') + "/models"
+        }
+        val request = runCatching {
+            Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer ${settings.apiKey.trim()}")
+                .header("Accept", "application/json")
+                .build()
+        }.getOrNull() ?: return@withContext emptyList<String>() to ADDRESS_BROKEN
+
+        try {
+            http.newCall(request).execute().use { response ->
+                val text = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    return@withContext emptyList<String>() to humanHttpError(response.code, text)
+                }
+                val ids = runCatching {
+                    Json.parseToJsonElement(text).jsonObject["data"]?.jsonArray.orEmpty().mapNotNull { element ->
+                        element.jsonObject["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    }
+                }.getOrNull().orEmpty()
+                if (ids.isEmpty()) emptyList<String>() to "接口没给模型清单" else ids to null
+            }
+        } catch (e: IOException) {
+            emptyList<String>() to "连不上：${e.message ?: "网络不通"}"
+        } catch (e: Exception) {
+            emptyList<String>() to "请求没发出去：${e.message ?: e.javaClass.simpleName}"
+        }
+    }
 
     private fun buildBody(
         settings: AiSettings,

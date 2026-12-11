@@ -93,6 +93,18 @@ class AiTest {
         assertTrue(humanHttpError(400, """{"error":{"message":"bad model"}}""").contains("bad model"))
     }
 
+    @Test
+    fun `网关说没有这个模型时直接点出名字`() {
+        // 中转网关不给 404，给的是 503 + No available channel for model xxx，
+        // 原样显示等于什么都没说。这句翻译是用户能照着改的那一句
+        val text = humanHttpError(
+            503,
+            """{"error":{"message":"No available channel for model deepseek/deepseek-flash under group default"}}""",
+        )
+        assertTrue(text.contains("deepseek/deepseek-flash"))
+        assertTrue(text.contains("模型名") || text.contains("模型列表"))
+    }
+
     /* ------------------------------ 查账 ------------------------------ */
 
     private fun ledger(): Ledger = Ledger(

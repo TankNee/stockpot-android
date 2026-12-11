@@ -133,6 +133,15 @@ internal class StreamAccumulator {
  * 报文出问题时给人看的话，别把一坨 JSON 直接糊到屏幕上。
  */
 internal fun humanHttpError(code: Int, body: String): String {
+    // 网关最常见的「发不出去」其实是模型名不对：它不返回 404，而是 503 加一句
+    // "No available channel for model xxx"。这句话翻成人话，比「对方服务器出错了」有用得多
+    val badModel = Regex("""No available channel for model\s+([^\s(]+)""")
+        .find(body)?.groupValues?.get(1)
+    if (badModel != null) {
+        return "网关上没有「$badModel」这个模型名。\n" +
+            "去设置里点「从接口取模型列表」挑一个，名字通常不带前缀，比如 deepseek-flash。"
+    }
+
     val detail = runCatching {
         val root = lenientJson.parseToJsonElement(body).jsonObject
         (root["error"] as? JsonObject)?.get("message")?.jsonPrimitive?.contentOrNull

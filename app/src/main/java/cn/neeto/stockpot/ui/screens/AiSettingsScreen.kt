@@ -17,11 +17,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Tune
@@ -63,6 +66,7 @@ import cn.neeto.stockpot.core.ai.aiProviders
 import cn.neeto.stockpot.ui.PotViewModel
 import cn.neeto.stockpot.ui.components.Hairline
 import cn.neeto.stockpot.ui.components.PotCard
+import cn.neeto.stockpot.ui.components.PotSheet
 import cn.neeto.stockpot.ui.components.PotPillButton
 import cn.neeto.stockpot.ui.components.SectionTitle
 import cn.neeto.stockpot.ui.components.Segmented
@@ -92,6 +96,10 @@ fun AiSettingsScreen(
     var mcpSheet by remember { mutableStateOf(false) }
     /** 展开着操作按钮的那个 MCP 服务 */
     var openMcp by remember { mutableStateOf("") }
+    /** 从接口取回来的模型清单；空表示还没取 */
+    var modelList by remember { mutableStateOf<List<String>>(emptyList()) }
+    var modelSheet by remember { mutableStateOf(false) }
+    var fetchingModels by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().imePadding()) {
         EditorBar(title = "AI", onBack = onBack, onConfirm = null)
@@ -173,6 +181,34 @@ fun AiSettingsScreen(
                             placeholder = aiProvider(prefs.provider).model.ifBlank { "模型名" },
                             onValueChange = { v -> vm.updateAi { it.copy(model = v.trim()) } },
                         )
+                        Spacer(Modifier.height(8.dp))
+                        // 各家的模型名不统一（同一个 Flash 有叫 deepseek-flash 的，也有叫
+                        // deepseek/deepseek-v4.1-flash 的），手打基本靠猜，直接让它把自己的清单列出来
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            SmallAction(
+                                icon = Icons.Outlined.Download,
+                                label = if (fetchingModels) "正在取…" else "从接口取模型列表",
+                                onClick = {
+                                    if (!fetchingModels) {
+                                        fetchingModels = true
+                                        scope.launch {
+                                            val (ids, error) = try {
+                                                vm.ai.listModels()
+                                            } catch (e: Exception) {
+                                                emptyList<String>() to (e.message ?: "取不到")
+                                            }
+                                            fetchingModels = false
+                                            if (ids.isEmpty()) {
+                                                onToast(error ?: "接口没给模型清单")
+                                            } else {
+                                                modelList = ids
+                                                modelSheet = true
+                                            }
+                                        }
+                                    }
+                                },
+                            )
+                        }
                         Spacer(Modifier.height(14.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             PotPillButton(
@@ -488,6 +524,109 @@ fun AiSettingsScreen(
                 onToast("已保存 ${server.name}")
             },
         )
+    }
+
+    if (modelSheet) {
+        ModelPickerSheet(
+            models = modelList,
+            current = prefs.model,
+            onDismiss = { modelSheet = false },
+            onPick = { id ->
+                vm.updateAi { it.copy(model = id) }
+                modelSheet = false
+                onToast("用 $id")
+            },
+        )
+    }
+}
+
+/**
+ * 从接口拿回来的模型清单。
+ *
+ * 一个网关能有上千个名字（图片、语音、重排全在里面），所以上面留一个筛选框，
+ * 下面只画筛出来的前 200 条——再多也是打字筛，不是往下翻。
+ */
+@Composable
+private fun ModelPickerSheet(
+    models: List<String>,
+    current: String,
+    onDismiss: () -> Unit,
+    onPick: (String) -> Unit,
+) {
+    val colors = LocalPotColors.current
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(query, models) {
+        val q = query.trim()
+        if (q.isEmpty()) models else models.filter { it.contains(q, ignoreCase = true) }
+    }
+
+    PotSheet(onDismiss = onDismiss) {
+        Text("选一个模型", style = MaterialTheme.typography.titleLarge, color = colors.ink)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "这个接口自己列出来的，共 ${models.size} 个。当前用的是 ${current.ifBlank { "（空）" }}。",
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.ink3,
+            lineHeight = 17.sp,
+        )
+        Spacer(Modifier.height(12.dp))
+        SheetField(
+            label = "筛选",
+            value = query,
+            placeholder = "打几个字，比如 deepseek / flash / qwen",
+            onValueChange = { query = it },
+        )
+        Spacer(Modifier.height(10.dp))
+        if (filtered.isEmpty()) {
+            Text(
+                "没有匹配的名字。",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.ink3,
+                modifier = Modifier.padding(vertical = 14.dp),
+            )
+        } else {
+            val shown = filtered.take(200)
+            LazyColumn(Modifier.heightIn(max = 380.dp)) {
+                items(shown, key = { it }) { id ->
+                    val active = id == current
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onPick(id) }
+                            .padding(horizontal = 10.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = id,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (active) colors.brandInk else colors.ink,
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (active) {
+                            Icon(
+                                Icons.Filled.Check,
+                                contentDescription = "当前",
+                                tint = colors.brandInk,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+                if (filtered.size > shown.size) {
+                    item {
+                        Text(
+                            "还有 ${filtered.size - shown.size} 个，筛紧一点再看。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.ink3,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
     }
 }
 
