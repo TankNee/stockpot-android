@@ -1,16 +1,21 @@
 package cn.neeto.stockpot.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +38,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -40,8 +46,13 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -59,6 +71,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
@@ -67,19 +82,29 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cn.neeto.stockpot.core.ai.AiAttachment
+import cn.neeto.stockpot.core.ai.AiFiles
 import cn.neeto.stockpot.core.ai.AiState
 import cn.neeto.stockpot.core.ai.Block
 import cn.neeto.stockpot.core.ai.ChatMessage
+import cn.neeto.stockpot.core.ai.Conversation
 import cn.neeto.stockpot.core.ai.MsgStatus
 import cn.neeto.stockpot.ui.PotViewModel
 import cn.neeto.stockpot.ui.components.MarkdownText
 import cn.neeto.stockpot.ui.components.PotCard
-import cn.neeto.stockpot.ui.components.ai.AiBlockGap
-import cn.neeto.stockpot.ui.components.ai.AiReasoningPanel
+import cn.neeto.stockpot.ui.components.PotSheet
+import cn.neeto.stockpot.ui.components.ai.AiProcessBar
+import cn.neeto.stockpot.ui.components.ai.AiReasoningText
 import cn.neeto.stockpot.ui.components.ai.AiToolCard
 import cn.neeto.stockpot.ui.components.ai.AiTypingDots
+import cn.neeto.stockpot.ui.components.ai.formatElapsed
 import cn.neeto.stockpot.ui.theme.LocalPotColors
 import cn.neeto.stockpot.ui.theme.PotCardShape
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * AI 这一页。
@@ -93,15 +118,33 @@ import cn.neeto.stockpot.ui.theme.PotCardShape
 @Composable
 fun AiScreen(
     vm: PotViewModel,
+    historyOpen: Boolean = false,
+    onCloseHistory: () -> Unit = {},
+    onToast: (String) -> Unit = {},
 ) {
     val state by vm.ai.state.collectAsStateWithLifecycle()
     val settings by vm.aiPrefs.collectAsStateWithLifecycle()
-    val colors = LocalPotColors.current
+    val context = LocalContext.current
 
     val configured = settings.baseUrl.isNotBlank() && settings.apiKey.isNotBlank()
     val density = LocalDensity.current
     // 键盘弹起来的时候底栏会自动让位（见 PotRoot），输入框也就跟着落到键盘上沿
     val keyboardOpen = with(density) { WindowInsets.ime.getBottom(this) } > 0
+
+    // 待发送的附件。发送之后清空；没发就离开这页也不该留着，所以不放 rememberSaveable
+    var pending by remember { mutableStateOf<List<AiAttachment>>(emptyList()) }
+    var attachSheet by remember { mutableStateOf(false) }
+
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val att = AiFiles.importImage(context, uri)
+        if (att == null) onToast("这张图读不出来，换一张试试") else pending = pending + att
+    }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val att = AiFiles.importFile(context, uri)
+        if (att == null) onToast("这个文件读不了，先转成 txt / csv / md") else pending = pending + att
+    }
 
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
@@ -115,7 +158,6 @@ fun AiScreen(
                 else -> AiTranscript(
                     state = state,
                     showReasoning = settings.showReasoning,
-                    foldReasoning = settings.foldReasoning,
                     onRetry = { vm.ai.retry() },
                 )
             }
@@ -127,9 +169,77 @@ fun AiScreen(
             enabled = configured,
             keyboardOpen = keyboardOpen,
             model = settings.model,
-            onSend = { vm.ai.send(it) },
+            attachments = pending,
+            onAttach = { attachSheet = true },
+            onRemove = { att ->
+                AiFiles.delete(att.path)
+                pending = pending - att
+            },
+            onSend = { text, files ->
+                vm.ai.send(text, files)
+                pending = emptyList()
+            },
             onStop = { vm.ai.stop() },
-            onNewChat = { vm.ai.newChat() },
+        )
+    }
+
+    if (attachSheet) {
+        PotSheet(onDismiss = { attachSheet = false }) {
+            Text("加点什么", style = MaterialTheme.typography.titleLarge, color = LocalPotColors.current.ink)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "图片会先压到长边 1400 再发；文本文件直接读正文，压缩包和 pdf 读不了。",
+                style = MaterialTheme.typography.labelSmall,
+                color = LocalPotColors.current.ink3,
+                lineHeight = 17.sp,
+            )
+            Spacer(Modifier.height(12.dp))
+            SheetAction(
+                icon = Icons.Outlined.Image,
+                label = "从相册选图片",
+                note = "截图、账单照片都行",
+                onClick = {
+                    attachSheet = false
+                    imagePicker.launch("image/*")
+                },
+            )
+            SheetAction(
+                icon = Icons.Outlined.Description,
+                label = "选一个文件",
+                note = "txt、md、csv 这类能当文本读的",
+                onClick = {
+                    attachSheet = false
+                    filePicker.launch("*/*")
+                },
+            )
+            SheetAction(
+                icon = Icons.Outlined.AddComment,
+                label = "开始新对话",
+                note = "换一段聊，上一段留在对话记录里",
+                onClick = {
+                    vm.ai.newChat()
+                    attachSheet = false
+                },
+            )
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+
+    if (historyOpen) {
+        val conversations by vm.ai.conversations.collectAsStateWithLifecycle()
+        AiHistorySheet(
+            conversations = conversations,
+            currentId = state.currentId,
+            onOpen = {
+                vm.ai.openConversation(it)
+                onCloseHistory()
+            },
+            onDelete = { vm.ai.deleteConversation(it) },
+            onNew = {
+                vm.ai.newChat()
+                onCloseHistory()
+            },
+            onDismiss = onCloseHistory,
         )
     }
 }
@@ -140,7 +250,6 @@ fun AiScreen(
 private fun AiTranscript(
     state: AiState,
     showReasoning: Boolean,
-    foldReasoning: Boolean,
     onRetry: () -> Unit,
 ) {
     val listState = rememberLazyListState()
@@ -165,7 +274,6 @@ private fun AiTranscript(
                 AiAssistantTurn(
                     message = message,
                     showReasoning = showReasoning,
-                    foldReasoning = foldReasoning,
                     // 只有最后一条还在跑的时候才显示打字点/光标，翻历史时不该有活的东西在闪
                     live = message.status == MsgStatus.STREAMING && message.id == last?.id,
                     onRetry = onRetry,
@@ -178,21 +286,57 @@ private fun AiTranscript(
 @Composable
 private fun AiUserBubble(message: ChatMessage) {
     val colors = LocalPotColors.current
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.End,
+        horizontalAlignment = Alignment.End,
     ) {
-        Text(
-            text = message.answer,
-            style = MaterialTheme.typography.bodyMedium,
-            color = colors.ink,
-            lineHeight = 21.sp,
-            modifier = Modifier
-                .widthIn(max = 300.dp)
-                .clip(RoundedCornerShape(18.dp, 18.dp, 5.dp, 18.dp))
-                .background(colors.brandTint)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-        )
+        // 图先摆出来：人发图的时候，图本身就是那句话
+        message.attachments.filter { it.isImage }.forEach { att ->
+            AttachmentImage(
+                att = att,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .padding(bottom = 6.dp),
+            )
+        }
+        message.attachments.filter { !it.isImage }.forEach { att ->
+            Row(
+                modifier = Modifier
+                    .padding(bottom = 6.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.panel)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Outlined.Description,
+                    contentDescription = null,
+                    tint = colors.ink3,
+                    modifier = Modifier.size(15.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = att.name,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.ink3,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (message.answer.isNotBlank()) {
+            Text(
+                text = message.answer,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.ink,
+                lineHeight = 21.sp,
+                modifier = Modifier
+                    .widthIn(max = 300.dp)
+                    .clip(RoundedCornerShape(18.dp, 18.dp, 5.dp, 18.dp))
+                    .background(colors.brandTint)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            )
+        }
     }
 }
 
@@ -200,102 +344,139 @@ private fun AiUserBubble(message: ChatMessage) {
 private fun AiAssistantTurn(
     message: ChatMessage,
     showReasoning: Boolean,
-    foldReasoning: Boolean,
     live: Boolean,
     onRetry: () -> Unit,
 ) {
     val colors = LocalPotColors.current
-    Row(Modifier.fillMaxWidth()) {
-        AiAvatar()
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            message.blocks.forEachIndexed { index, block ->
-                if (index > 0) Spacer(Modifier.height(AiBlockGap))
-                when (block) {
-                    // 关掉思考显示之后，过程还在跑，只是不占版面
-                    is Block.Reasoning -> if (showReasoning) {
-                        AiReasoningPanel(
-                            text = block.text,
-                            millis = block.millis,
-                            running = live && index == message.blocks.lastIndex,
-                            foldWhenDone = foldReasoning,
-                        )
-                    }
+    // 一条回答拆成「过程」和「正文」两堆：过程随时能收，正文永远是主角
+    val reasoning = message.blocks.filterIsInstance<Block.Reasoning>()
+    val tools = message.blocks.filterIsInstance<Block.Tool>()
+    val answer = message.blocks.filterIsInstance<Block.Text>().joinToString("") { it.text }
+    val reasonMs = reasoning.sumOf { it.millis }
+    val running = live && message.status == MsgStatus.STREAMING
+    val hasProcess = (showReasoning && reasoning.isNotEmpty()) || tools.isNotEmpty()
 
-                    is Block.Tool -> AiToolCard(block)
+    // 答案一开始出字，上面那堆过程就收起来；用户点过就以用户为准
+    var choice by rememberSaveable(message.id) { mutableStateOf<Boolean?>(null) }
+    val expanded = choice ?: (running && answer.isBlank())
 
-                    is Block.Text -> {
-                        val streamingText = live && index == message.blocks.lastIndex
-                        MarkdownText(
-                            text = if (streamingText) block.text + "▍" else block.text,
-                        )
-                    }
-
-                    is Block.Error -> Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(colors.danger.copy(alpha = 0.08f))
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                    ) {
-                        Row {
-                            Text(
-                                text = "⚠",
-                                fontSize = 13.sp,
-                                color = colors.danger,
-                            )
-                            Spacer(Modifier.width(7.dp))
-                            Text(
-                                text = block.text,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.danger,
-                                lineHeight = 19.sp,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
+    Column(Modifier.fillMaxWidth()) {
+        if (hasProcess) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AiAvatar()
+                Spacer(Modifier.width(10.dp))
+                Box(Modifier.weight(1f)) {
+                    AiProcessBar(
+                        running = running,
+                        seconds = formatElapsed(reasonMs),
+                        steps = tools.size,
+                        expanded = expanded,
+                        onToggle = { choice = !expanded },
+                    )
                 }
             }
 
-            // 还没吐出第一个字：三个点在标题下面跳，说明请求已经出去了
-            if (live && message.blocks.isEmpty()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(top = 4.dp),
+            AnimatedVisibility(
+                visible = expanded,
+                enter = fadeIn(tween(140)) + expandVertically(tween(180)),
+                exit = fadeOut(tween(90)) + shrinkVertically(tween(150)),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    AiTypingDots(color = colors.ink3)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        "正在想…",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.ink3,
-                    )
+                    if (showReasoning && reasoning.isNotEmpty()) {
+                        AiReasoningText(reasoning.joinToString("\n\n") { it.text })
+                    }
+                    // 工具卡占满整行：它里面装的是入参和结果，缩进一格就读不下了
+                    tools.forEach { AiToolCard(it) }
                 }
             }
+        }
 
-            if (message.status == MsgStatus.FAILED) {
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onRetry() }
-                        .padding(vertical = 4.dp, horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        Icons.Outlined.Refresh,
-                        contentDescription = null,
-                        tint = colors.brandInk,
-                        modifier = Modifier.size(13.dp),
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        "再试一次",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.brandInk,
-                    )
+        // 还没吐出第一个字：三个点在过程条下面跳，说明请求已经出去了
+        if (live && message.blocks.isEmpty()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(top = if (hasProcess) 6.dp else 0.dp),
+            ) {
+                if (!hasProcess) {
+                    AiAvatar()
+                    Spacer(Modifier.width(10.dp))
                 }
+                AiTypingDots(color = colors.ink3)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "正在想…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.ink3,
+                )
             }
+        }
+
+        if (answer.isNotBlank()) {
+            if (hasProcess) Spacer(Modifier.height(12.dp))
+            MarkdownText(
+                text = if (running && message.blocks.lastOrNull() is Block.Text) answer + "▍" else answer,
+                large = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        message.blocks.filterIsInstance<Block.Error>().forEach { block ->
+            Spacer(Modifier.height(8.dp))
+            BlockError(block.text, colors.danger)
+        }
+
+        if (message.status == MsgStatus.FAILED) {
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onRetry() }
+                    .padding(vertical = 4.dp, horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Outlined.Refresh,
+                    contentDescription = null,
+                    tint = colors.brandInk,
+                    modifier = Modifier.size(13.dp),
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    "再试一次",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.brandInk,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BlockError(text: String, tint: androidx.compose.ui.graphics.Color) {
+    val colors = LocalPotColors.current
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(tint.copy(alpha = 0.08f))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Row {
+            Text("⚠", fontSize = 13.sp, color = tint)
+            Spacer(Modifier.width(7.dp))
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall,
+                color = tint,
+                lineHeight = 19.sp,
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 }
@@ -501,9 +682,11 @@ private fun AiComposer(
     enabled: Boolean,
     keyboardOpen: Boolean,
     model: String,
-    onSend: (String) -> Unit,
+    attachments: List<AiAttachment> = emptyList(),
+    onAttach: () -> Unit = {},
+    onRemove: (AiAttachment) -> Unit = {},
+    onSend: (String, List<AiAttachment>) -> Unit,
     onStop: () -> Unit,
-    onNewChat: () -> Unit,
 ) {
     val colors = LocalPotColors.current
     var draft by rememberSaveable { mutableStateOf("") }
@@ -512,18 +695,27 @@ private fun AiComposer(
 
     fun submit() {
         val text = draft.trim()
-        if (text.isEmpty() || busy || !enabled) return
+        if ((text.isEmpty() && attachments.isEmpty()) || busy || !enabled) return
+        if (text.isEmpty() && attachments.none { !it.isImage }) return
         draft = ""
         keyboard?.hide()
-        onSend(text)
+        onSend(text, attachments)
     }
+
+    // 键盘收起时输入栏要落回底栏上方那 76dp。这一下必须跟键盘回落同一个节奏，
+    // 之前是瞬间跳过去的，底栏又晚半拍滑回来，两段动作接不上才显割裂
+    val lift by animateDpAsState(
+        targetValue = if (keyboardOpen) 8.dp else 76.dp,
+        animationSpec = tween(220, easing = FastOutSlowInEasing),
+        label = "composerLift",
+    )
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             // 键盘和手势条取最大值，别叠两层；键盘在的时候底栏已经退场，只留一点点缝
             .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-            .padding(bottom = if (keyboardOpen) 8.dp else 76.dp),
+            .padding(bottom = lift),
     ) {
         // 正在干活时那行小字：让人看见它此刻在干什么，而不是一个转圈
         AnimatedVisibility(
@@ -545,7 +737,26 @@ private fun AiComposer(
             }
         }
 
-        // 一整条胶囊把所有东西装进去：左边的「新对话」、输入区、右边的发送。
+        // 已经挑好的附件先摆一排，能看见是什么、能撤掉
+        AnimatedVisibility(
+            visible = attachments.isNotEmpty(),
+            enter = fadeIn(tween(140)) + expandVertically(tween(160)),
+            exit = fadeOut(tween(90)) + shrinkVertically(tween(140)),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                attachments.forEach { att ->
+                    AttachmentChip(att = att, onRemove = { onRemove(att) })
+                }
+            }
+        }
+
+        // 一整条胶囊把所有东西装进去：左边的「加号」、输入区、右边的发送。
         // 三样都是 36dp 高、都在 44dp 的胶囊里上下各留 4dp，所以中线天然对齐，
         // 不会出现「圆比输入框矮一截、发送键又矮一截」那种参差。
         Row(
@@ -561,10 +772,10 @@ private fun AiComposer(
             verticalAlignment = Alignment.Bottom,
         ) {
             ComposerRoundButton(
-                icon = Icons.Outlined.AddComment,
-                hint = "新对话",
+                icon = Icons.Outlined.Add,
+                hint = "图片、文件",
                 enabled = !busy,
-                onClick = onNewChat,
+                onClick = onAttach,
             )
             Spacer(Modifier.width(6.dp))
 
@@ -605,21 +816,28 @@ private fun AiComposer(
 
             SendButton(
                 busy = busy,
-                armed = draft.isNotBlank() && enabled,
+                armed = (draft.isNotBlank() || attachments.isNotEmpty()) && enabled,
                 onSend = { submit() },
                 onStop = onStop,
             )
         }
 
-        Text(
-            text = model.ifBlank { "未配置" } + " · 只在需要时才查账，账本不外传",
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.ink3.copy(alpha = 0.55f),
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp),
-        )
+        // 打字的时候把脚注收掉：它挤在键盘上沿既看不见又占地
+        AnimatedVisibility(
+            visible = !keyboardOpen,
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(90)),
+        ) {
+            Text(
+                text = model.ifBlank { "未配置" } + " · 只在需要时才查账，账本不外传",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.ink3.copy(alpha = 0.55f),
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+            )
+        }
     }
 }
 
@@ -690,6 +908,262 @@ private fun SendButton(
                 tint = if (armed) colors.onBrand else colors.ink3,
                 modifier = Modifier.size(18.dp),
             )
+        }
+    }
+}
+
+/* ------------------------------ 历史对话 ------------------------------ */
+
+/**
+ * 聊过的所有对话。
+ *
+ * 按更新时间倒序，标题就是那一段的第一句话——用户找的是「上次问房租那次」，
+ * 不是「对话 #14」。删除只删这一段，账本一条不动。
+ */
+@Composable
+private fun AiHistorySheet(
+    conversations: List<Conversation>,
+    currentId: String?,
+    onOpen: (String) -> Unit,
+    onDelete: (String) -> Unit,
+    onNew: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalPotColors.current
+    PotSheet(onDismiss = onDismiss) {
+        Text("对话记录", style = MaterialTheme.typography.titleLarge, color = colors.ink)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "共 ${conversations.size} 段。点一段接着聊，左上角随时能换。",
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.ink3,
+        )
+        Spacer(Modifier.height(12.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(colors.brandTint)
+                .clickable { onNew() }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Outlined.AddComment,
+                contentDescription = null,
+                tint = colors.brandInk,
+                modifier = Modifier.size(17.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                "开始新对话",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.brandInk,
+            )
+        }
+
+        if (conversations.isEmpty()) {
+            Text(
+                "还没有聊过。问一句就有了。",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.ink3,
+                modifier = Modifier.padding(vertical = 22.dp),
+            )
+        } else {
+            Spacer(Modifier.height(8.dp))
+            LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                items(conversations, key = { it.id }) { conv ->
+                    val active = conv.id == currentId
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onOpen(conv.id) }
+                            .padding(start = 10.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = conv.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (active) colors.brandInk else colors.ink,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "${conv.messages.size} 条 · ${aiTime(conv.updatedAt)}" +
+                                    if (active) " · 当前" else "",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (active) colors.brandInk else colors.ink3,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .clickable { onDelete(conv.id) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Outlined.Delete,
+                                contentDescription = "删除这段对话",
+                                tint = colors.ink3,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+    }
+}
+
+private val aiTimeFormat = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
+
+private fun aiTime(at: Long): String =
+    if (at <= 0L) "" else aiTimeFormat.format(Date(at))
+
+/* ------------------------------ 附件 ------------------------------ */
+
+/** 本地图片：解码放 IO 线程，别在主线程读文件 */
+@Composable
+private fun AttachmentImage(att: AiAttachment, modifier: Modifier = Modifier) {
+    val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, att.path) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                android.graphics.BitmapFactory.decodeFile(att.path)?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    val image = bitmap
+    if (image != null) {
+        // 尺寸自己算：给死宽 220dp，高按原图比例，最长不超过 300dp。
+        // 交给 widthIn 让 Image 自己量的话，一张 1080×2400 的截图会把整条消息撑得离谱
+        val ratio = image.height.toFloat() / image.width.toFloat()
+        Image(
+            bitmap = image,
+            contentDescription = att.name,
+            contentScale = ContentScale.Fit,
+            modifier = modifier
+                .width(220.dp)
+                .height((220.dp * ratio).coerceAtMost(300.dp)),
+        )
+    } else {
+        Box(
+            Modifier
+                .size(72.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(LocalPotColors.current.panel2),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Outlined.Image,
+                contentDescription = null,
+                tint = LocalPotColors.current.ink3,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+/** 输入框上面那一排小卡：缩略图或文件名，右边一个叉 */
+@Composable
+private fun AttachmentChip(att: AiAttachment, onRemove: () -> Unit) {
+    val colors = LocalPotColors.current
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.panel)
+            .border(1.dp, colors.line, RoundedCornerShape(12.dp))
+            .padding(start = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (att.isImage) {
+            AttachmentImage(
+                att = att,
+                modifier = Modifier
+                    .padding(vertical = 4.dp)
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(9.dp)),
+            )
+        } else {
+            Icon(
+                Icons.Outlined.Description,
+                contentDescription = null,
+                tint = colors.ink3,
+                modifier = Modifier
+                    .padding(horizontal = 8.dp)
+                    .size(16.dp),
+            )
+        }
+        Spacer(Modifier.width(6.dp))
+        Column(Modifier.widthIn(max = 130.dp)) {
+            Text(
+                text = att.name,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.ink2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!att.isImage && att.chars > 0) {
+                Text(
+                    text = "${att.chars} 字",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.ink3,
+                )
+            }
+        }
+        Box(
+            Modifier
+                .size(32.dp)
+                .clickable { onRemove() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Filled.Close,
+                contentDescription = "移除",
+                tint = colors.ink3,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+    }
+}
+
+/** 弹层里的一行：图标、标题、一句说明 */
+@Composable
+private fun SheetAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    note: String,
+    onClick: () -> Unit,
+) {
+    val colors = LocalPotColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onClick() }
+            .padding(vertical = 11.dp, horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.panel2),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = colors.ink2, modifier = Modifier.size(17.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = colors.ink)
+            Spacer(Modifier.height(1.dp))
+            Text(note, style = MaterialTheme.typography.labelSmall, color = colors.ink3)
         }
     }
 }

@@ -1,7 +1,9 @@
 package cn.neeto.stockpot.core.ai
 
+import cn.neeto.stockpot.core.data.EntryInput
 import cn.neeto.stockpot.core.data.Fmt
 import cn.neeto.stockpot.core.data.LedgerMath
+import cn.neeto.stockpot.core.data.LedgerOps
 import cn.neeto.stockpot.core.data.StockMath
 import cn.neeto.stockpot.core.model.Entry
 import cn.neeto.stockpot.core.model.Kind
@@ -36,7 +38,142 @@ object LedgerTools {
         stockPortfolio(ctx),
         listCategories(),
         refundPending(),
+    ) + writeTools()
+
+    /* ------------------------------ 写 ------------------------------ */
+
+    /**
+     * 能改账本的那几个工具。
+     *
+     * 和读工具分开成一组，是为了在界面上能把它们标出来（写操作要让人看见），
+     * 也是为了这条底线能写在最显眼的地方：**只有用户说了才记，不替他决定**。
+     */
+    fun writeTools(): List<AiTool> = listOf(addEntryTool(), updateEntryTool(), deleteEntryTool())
+
+    private fun addEntryTool() = AiTool(
+        name = "add_entry",
+        title = "记一笔",
+        desc = "给用户记一笔账。只有用户明确说「记一下」「帮我加上」时才调用，不要自己替他记。" +
+            "金额单位是元，日期不传就是今天。记完把记了什么说清楚。",
+        params = buildJsonObject {
+            putJsonObject("amount_yuan") {
+                put("type", "number")
+                put("description", "金额，单位元，比如 38.5")
+            }
+            putJsonObject("kind") {
+                put("type", "string")
+                put("description", "expense 支出（默认）/ income 收入 / transfer 转账")
+            }
+            putJsonObject("date") { put("type", "string"); put("description", "YYYY-MM-DD，不传就是今天") }
+            putJsonObject("category") { put("type", "string"); put("description", "分类名，比如 餐饮 / 交通") }
+            putJsonObject("account") { put("type", "string"); put("description", "账户名，比如 微信 / 招行储蓄卡") }
+            putJsonObject("counterparty") { put("type", "string"); put("description", "对方，比如 瑞幸咖啡") }
+            putJsonObject("note") { put("type", "string"); put("description", "备注") }
+        },
+        required = listOf("amount_yuan"),
+        kind = ToolKind.LOCAL,
+        run = { args, ctx ->
+            val writer = ctx.write ?: return@AiTool ToolResult.Fail("这个版本还不能改账本")
+            val amount = args.money("amount_yuan")
+                ?: return@AiTool ToolResult.Fail("金额没给")
+            if (amount <= 0) return@AiTool ToolResult.Fail("金额得大于 0")
+            val kind = when (args.str("kind")?.lowercase()) {
+                "income" -> Kind.INCOME
+                "transfer" -> Kind.TRANSFER
+                else -> Kind.EXPENSE
+            }
+            val entry = LedgerOps.entry(
+                EntryInput(
+                    date = args.str("date")?.takeIf { it.length == 10 } ?: Fmt.today(),
+                    kind = kind,
+                    amount = amount,
+                    category = args.str("category").orEmpty(),
+                    account = args.str("account").orEmpty(),
+                    counterparty = args.str("counterparty").orEmpty(),
+                    note = args.str("note").orEmpty(),
+                ),
+            )
+            writer(LedgerOps.withEntry(ctx.ledger(), entry))
+            val label = when (kind) {
+                Kind.INCOME -> "收入"
+                Kind.TRANSFER -> "转账"
+                else -> "支出"
+            }
+            ToolResult.Ok(
+                "已记：${entry.date} $label ${Fmt.yuan(entry.amount)} " +
+                    "${entry.category.ifBlank { "未分类" }} ${entry.counterparty}".trim(),
+                "记了 ${Fmt.yuan(entry.amount)} · ${entry.category.ifBlank { "未分类" }}",
+            )
+        },
     )
+
+    private fun updateEntryTool() = AiTool(
+        name = "update_entry",
+        title = "改一笔",
+        desc = "改一笔已有账单。id 用 search_entries 里那个方括号里的短 id。" +
+            "只传要改的字段，没传的保持原样。用户没说改就别改。",
+        params = buildJsonObject {
+            putJsonObject("id") { put("type", "string"); put("description", "账单的短 id，比如 e3f9a1c2") }
+            putJsonObject("amount_yuan") { put("type", "number"); put("description", "新金额（元）") }
+            putJsonObject("date") { put("type", "string"); put("description", "新日期 YYYY-MM-DD") }
+            putJsonObject("category") { put("type", "string"); put("description", "新分类") }
+            putJsonObject("account") { put("type", "string"); put("description", "新账户") }
+            putJsonObject("counterparty") { put("type", "string"); put("description", "新对方") }
+            putJsonObject("note") { put("type", "string"); put("description", "新备注") }
+        },
+        required = listOf("id"),
+        kind = ToolKind.LOCAL,
+        run = { args, ctx ->
+            val writer = ctx.write ?: return@AiTool ToolResult.Fail("这个版本还不能改账本")
+            val ledger = ctx.ledger()
+            val found = ledger.findByRef(args.str("id").orEmpty())
+                ?: return@AiTool ToolResult.Fail("找不到这条账单，先用 search_entries 看一眼 id")
+            val next = found.copy(
+                date = args.str("date")?.takeIf { it.length == 10 } ?: found.date,
+                amount = args.money("amount_yuan") ?: found.amount,
+                category = args.str("category") ?: found.category,
+                account = args.str("account") ?: found.account,
+                counterparty = args.str("counterparty") ?: found.counterparty,
+                note = args.str("note") ?: found.note,
+            )
+            writer(LedgerOps.updateEntry(ledger, next))
+            ToolResult.Ok(
+                "已改：${next.date} ${next.category.ifBlank { "未分类" }} ${Fmt.yuan(next.amount)}",
+                "改好了",
+            )
+        },
+    )
+
+    private fun deleteEntryTool() = AiTool(
+        name = "delete_entry",
+        title = "删一笔",
+        desc = "删掉一笔账单。id 用 search_entries 里的短 id。" +
+            "这是不可逆的动作，只有用户明确说「删掉那笔」时才用；拿不准就先问他。",
+        params = buildJsonObject {
+            putJsonObject("id") { put("type", "string"); put("description", "账单的短 id") }
+        },
+        required = listOf("id"),
+        kind = ToolKind.LOCAL,
+        run = { args, ctx ->
+            val writer = ctx.write ?: return@AiTool ToolResult.Fail("这个版本还不能改账本")
+            val ledger = ctx.ledger()
+            val found = ledger.findByRef(args.str("id").orEmpty())
+                ?: return@AiTool ToolResult.Fail("找不到这条账单，先用 search_entries 看一眼 id")
+            writer(LedgerOps.deleteEntry(ledger, found.id))
+            ToolResult.Ok(
+                "已删：${found.date} ${found.category.ifBlank { "未分类" }} ${Fmt.yuan(found.amount)}",
+                "删掉了",
+            )
+        },
+    )
+
+    /** 短 id → 账单。模型只抄得动前八位，这里按前缀认，撞上了就让它说清楚点 */
+    private fun Ledger.findByRef(ref: String): Entry? {
+        val clean = ref.trim().removePrefix("#").lowercase()
+        if (clean.isEmpty()) return null
+        val hit = entries.filter { it.id.lowercase().startsWith(clean) }
+        return hit.singleOrNull()
+    }
 
     /* ------------------------------ 月度汇总 ------------------------------ */
 
@@ -165,6 +302,10 @@ object LedgerTools {
                         append(row.note.take(40))
                     }
                     if (row.refundedAmount > 0) append("（含退款 ${Fmt.cents(row.refundedAmount)}）")
+                    // 短 id 给改/删用：模型抄得动八位，抄不动 36 位的 UUID
+                    append("  [#")
+                    append(row.id.take(8))
+                    append(']')
                     appendLine()
                 }
                 append("合计：支出 ${Fmt.yuan(expense)}，收入 ${Fmt.yuan(income)}")

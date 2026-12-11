@@ -16,6 +16,8 @@ import kotlinx.serialization.json.JsonObject
 data class WireMessage(
     val role: String,
     val content: String? = null,
+    /** 图片的 data URL。有图时 content 要发成数组，不能只发一串字 */
+    val images: List<String> = emptyList(),
     val tool_calls: List<WireToolCall>? = null,
     val tool_call_id: String? = null,
     val name: String? = null,
@@ -100,12 +102,36 @@ enum class MsgStatus {
     FAILED,
 }
 
+/**
+ * 一条消息带上的附件。
+ *
+ * 只存本地路径和名字：真正的内容躺在 `filesDir/ai/att` 里，
+ * 存进 JSON 的只有指针——不然一份聊天记录能到几十兆。
+ */
+@Serializable
+data class AiAttachment(
+    val kind: String,
+    val name: String,
+    val path: String,
+    /** 文本文件读进来多少字（图片是 0） */
+    val chars: Int = 0,
+) {
+    val isImage: Boolean get() = kind == KIND_IMAGE
+
+    companion object {
+        const val KIND_IMAGE = "image"
+        const val KIND_FILE = "file"
+    }
+}
+
 @Serializable
 data class ChatMessage(
     val id: String,
     /** user | assistant */
     val role: String,
     val blocks: List<Block> = emptyList(),
+    /** 用户这条消息带上的图/文件 */
+    val attachments: List<AiAttachment> = emptyList(),
     /** 毫秒时间戳，列表右侧的时间靠它 */
     val at: Long = 0L,
     val model: String = "",
@@ -161,6 +187,8 @@ sealed interface ToolResult {
 /** 工具执行时能拿到的东西。工具不该自己去摸全局单例，账本从这儿递进来。 */
 class ToolContext(
     val ledger: () -> cn.neeto.stockpot.core.model.Ledger,
+    /** 把改好的账本存回去。写工具用它，读工具永远不碰 */
+    val write: ((cn.neeto.stockpot.core.model.Ledger) -> Unit)? = null,
     val quotes: () -> Map<String, cn.neeto.stockpot.core.model.Quote>,
     val rates: () -> cn.neeto.stockpot.core.model.Rates,
     /** 搜索服务配置，联网工具用得上 */

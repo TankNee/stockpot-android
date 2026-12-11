@@ -181,10 +181,17 @@ class LlmClient {
         return withContext(Dispatchers.IO) {
             try {
                 http.newCall(request).execute().use { response ->
-                    if (response.isSuccessful) {
-                        null
+                    val text = runCatching { response.body?.string() }.getOrNull().orEmpty()
+                    if (!response.isSuccessful) {
+                        humanHttpError(response.code, text)
                     } else {
-                        humanHttpError(response.code, runCatching { response.body?.string() }.getOrNull().orEmpty())
+                        // 200 不等于成功：错误也可能包在正常响应里
+                        val inline = bodyError(text)
+                        when {
+                            inline != null -> "接口报错：$inline"
+                            !text.contains("\"choices\"") -> "接口回了 200 但没有回答，地址可能指到了别的地方"
+                            else -> null
+                        }
                     }
                 }
             } catch (e: IOException) {
@@ -260,9 +267,26 @@ class LlmClient {
             messages.forEach { msg ->
                 add(buildJsonObject {
                     put("role", msg.role)
+                    if (msg.images.isNotEmpty()) {
+                        // 带图的消息，content 必须是数组：文本一块、图一块。
+                        // 只发字符串的话，图就丢了，模型只会看到一句「看看这个」
+                        putJsonArray("content") {
+                            add(buildJsonObject {
+                                put("type", "text")
+                                put("text", msg.content.orEmpty())
+                            })
+                            msg.images.forEach { url ->
+                                add(buildJsonObject {
+                                    put("type", "image_url")
+                                    putJsonObject("image_url") { put("url", url) }
+                                })
+                            }
+                        }
+                    } else if (msg.content != null) {
                     // 带工具调用的 assistant 消息没有正文，这时不能写空字符串：
                     // 有的服务会把它当成「说了句空话」，后面就不肯再调工具了
-                    if (msg.content != null) put("content", msg.content)
+                        put("content", msg.content)
+                    }
                     msg.tool_calls?.let { calls ->
                         putJsonArray("tool_calls") {
                             calls.forEach { call ->

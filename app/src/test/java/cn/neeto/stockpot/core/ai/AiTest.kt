@@ -94,6 +94,36 @@ class AiTest {
     }
 
     @Test
+    fun `记一笔工具真的把账写进去了`() = runBlocking {
+        var written: Ledger? = null
+        val ctx = ToolContext(
+            ledger = { ledger() },
+            write = { written = it },
+            quotes = { emptyMap() },
+            rates = { Rates() },
+            settings = { AiSettings() },
+        )
+        val add = LedgerTools.writeTools().first { it.name == "add_entry" }
+        val result = add.run(
+            args("""{"amount_yuan":38.5,"category":"餐饮","date":"2026-12-09","counterparty":"瑞幸"}"""),
+            ctx,
+        ) as ToolResult.Ok
+        assertTrue(result.text.contains("38.50"))
+        val next = written ?: error("没往账本里写东西")
+        assertEquals(1, next.entries.count { it.date == "2026-12-09" })
+        // 元进来、分存下：3850 分
+        assertEquals(3_850L, next.entries.first { it.date == "2026-12-09" }.amount)
+    }
+
+    @Test
+    fun `200 里包着的错误也要认出来`() {
+        assertNull(bodyError("""{"choices":[{"message":{"content":"hi"}}]}"""))
+        assertTrue(bodyError("""{"error":{"message":"no available channel"}}""")!!.contains("channel"))
+        // 没有 error 也没有 choices：不是一次正常回答
+        assertTrue(bodyError("""{"message":"quota exceeded"}""")!!.contains("quota"))
+    }
+
+    @Test
     fun `网关说没有这个模型时直接点出名字`() {
         // 中转网关不给 404，给的是 503 + No available channel for model xxx，
         // 原样显示等于什么都没说。这句翻译是用户能照着改的那一句

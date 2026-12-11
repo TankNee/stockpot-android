@@ -132,6 +132,31 @@ internal class StreamAccumulator {
 /**
  * 报文出问题时给人看的话，别把一坨 JSON 直接糊到屏幕上。
  */
+/**
+ * 200 也可能是失败的：不少网关把错误包在正常响应里（`{"error":{...}}`、
+ * 或者干脆 `{"message":"no available channel"}` 配一个 200）。
+ * 只看状态码的话，界面上就会显示「通了」，而用户明明什么都拿不到。
+ */
+internal fun bodyError(body: String): String? {
+    if (body.isBlank()) return null
+    val root = runCatching { lenientJson.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
+    val error = root["error"]
+    val message = runCatching {
+        when (error) {
+            is JsonObject -> error["message"]?.jsonPrimitive?.contentOrNull
+            null -> null
+            else -> error.jsonPrimitive.contentOrNull
+        }
+    }.getOrNull()
+    if (!message.isNullOrBlank()) return message
+    // 没有 error 字段、但也没有 choices：这不是一次正常的回答
+    if (!root.containsKey("choices") && !root.containsKey("data")) {
+        val loose = root["message"]?.jsonPrimitive?.contentOrNull
+        if (!loose.isNullOrBlank()) return loose
+    }
+    return null
+}
+
 internal fun humanHttpError(code: Int, body: String): String {
     // 网关最常见的「发不出去」其实是模型名不对：它不返回 404，而是 503 加一句
     // "No available channel for model xxx"。这句话翻成人话，比「对方服务器出错了」有用得多

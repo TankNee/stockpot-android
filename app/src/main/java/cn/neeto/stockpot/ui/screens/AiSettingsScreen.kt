@@ -479,8 +479,8 @@ fun AiSettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                vm.ai.newChat()
-                                onToast("对话已清空")
+                                vm.ai.clearAllConversations()
+                                onToast("对话记录已清空")
                             }
                             .padding(horizontal = 16.dp, vertical = 15.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -494,13 +494,13 @@ fun AiSettingsScreen(
                         Spacer(Modifier.width(10.dp))
                         Column {
                             Text(
-                                "清空当前对话",
+                                "清空所有对话记录",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = colors.danger,
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                "只删聊天记录，账本一条不动",
+                                "所有对话一起删，账本一条不动",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = colors.ink3,
                             )

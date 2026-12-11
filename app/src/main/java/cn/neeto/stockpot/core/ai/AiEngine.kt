@@ -35,6 +35,8 @@ data class AiState(
     val model: String = "",
     /** 会话已恢复/已保存 */
     val loaded: Boolean = false,
+    /** 当前这一段对话的 id；还没发第一条消息时是 null */
+    val currentId: String? = null,
 ) {
     enum class Phase {
         IDLE,
@@ -66,6 +68,8 @@ class AiEngine(
     private val ledgerProvider: () -> Ledger,
     private val quotesProvider: () -> Map<String, Quote>,
     private val ratesProvider: () -> Rates,
+    /** 让 AI 也能改账本：走的还是界面那条存盘路径，写完立刻落盘、立刻同步 */
+    private val ledgerWriter: (Ledger) -> Unit = {},
 ) {
 
     private val llm = LlmClient()
@@ -75,6 +79,12 @@ class AiEngine(
     private val _state = MutableStateFlow(AiState(model = settingsStore.state.value.model))
     val state: StateFlow<AiState> = _state.asStateFlow()
 
+    /** 所有对话，最近的在最前面。历史抽屉直接读它 */
+    private val _conversations = MutableStateFlow<List<Conversation>>(emptyList())
+    val conversations: StateFlow<List<Conversation>> = _conversations.asStateFlow()
+
+    private var currentId: String? = null
+
     private var job: Job? = null
 
     /** 这两样在会话里不持久化，重启后从界面消息重建 */
@@ -82,6 +92,7 @@ class AiEngine(
 
     private val ctx = ToolContext(
         ledger = ledgerProvider,
+        write = ledgerWriter,
         quotes = quotesProvider,
         rates = ratesProvider,
         settings = { settingsStore.state.value },
@@ -90,9 +101,17 @@ class AiEngine(
     init {
         scope.launch {
             val saved = withContext(Dispatchers.IO) { chatStore.load() }
-            if (saved.isNotEmpty()) {
-                wireHistory = rebuildWire(saved)
-                _state.value = _state.value.copy(messages = saved, model = settingsStore.state.value.model)
+            _conversations.value = saved
+            // 打开最近那一段，接着上次的话说；没有就停在新对话
+            val recent = saved.firstOrNull()
+            if (recent != null) {
+                currentId = recent.id
+                wireHistory = rebuildWire(recent.messages)
+                _state.value = _state.value.copy(
+                    messages = recent.messages,
+                    currentId = recent.id,
+                    model = settingsStore.state.value.model,
+                )
             }
             _state.value = _state.value.copy(loaded = true)
         }
@@ -100,19 +119,24 @@ class AiEngine(
 
     /* ------------------------------ 对外动作 ------------------------------ */
 
-    fun send(text: String) {
+    fun send(text: String, attachments: List<AiAttachment> = emptyList()) {
         val trimmed = text.trim()
-        if (trimmed.isEmpty() || _state.value.busy) return
+        if (trimmed.isEmpty() && attachments.isEmpty()) return
+        if (_state.value.busy) return
         val settings = settingsStore.state.value
         if (settings.baseUrl.isBlank() || settings.apiKey.isBlank()) {
             _state.value = _state.value.copy(error = "先去设置里填接口地址和密钥")
             return
         }
 
+        // 第一条消息落下时才真正开一段对话：空对话不进历史，抽屉里就干净
+        if (currentId == null) currentId = "c_" + System.currentTimeMillis()
+
         val userMessage = ChatMessage(
             id = nextId("u"),
             role = ChatMessage.ROLE_USER,
             blocks = listOf(Block.Text(trimmed)),
+            attachments = attachments,
             at = System.currentTimeMillis(),
         )
         val reply = ChatMessage(
@@ -128,8 +152,21 @@ class AiEngine(
             error = null,
             phase = AiState.Phase.THINKING,
             model = settings.model,
+            currentId = currentId,
         )
-        wireHistory += WireMessage(role = "user", content = trimmed)
+        // 图片走 data URL 一起发；文本文件把正文拼进这段话里——
+        // 模型没有「读文件」这个动作，它只看得到字
+        val fileText = attachments.filter { !it.isImage }
+            .joinToString("") { att ->
+                val body = AiFiles.readText(att.path)
+                "\n\n【附件：${att.name}】\n```\n$body\n```"
+            }
+        val images = attachments.filter { it.isImage }.mapNotNull { AiFiles.dataUrl(it.path) }
+        wireHistory += WireMessage(
+            role = "user",
+            content = trimmed + fileText,
+            images = images,
+        )
 
         job = scope.launch { runLoop(reply.id, settings) }
     }
@@ -167,14 +204,68 @@ class AiEngine(
         val kept = messages.take(lastUserIndex)
         _state.value = _state.value.copy(messages = kept, error = null)
         wireHistory = rebuildWire(kept)
-        send(lastUser.answer)
+        send(lastUser.answer, lastUser.attachments)
     }
 
     fun newChat() {
         if (_state.value.busy) stop()
-        _state.value = _state.value.copy(messages = emptyList(), error = null, phase = AiState.Phase.IDLE)
+        // 旧对话已经在每轮结束时落盘了，这里只要把指针挪开
+        currentId = null
+        _state.value = _state.value.copy(
+            messages = emptyList(),
+            error = null,
+            phase = AiState.Phase.IDLE,
+            activity = "",
+            currentId = null,
+        )
         wireHistory = mutableListOf()
-        persist()
+    }
+
+    /** 从历史里打开一段对话。正在跑的那一轮先停掉，不然两个话题会串到一条线里 */
+    fun openConversation(id: String) {
+        if (currentId == id) return
+        if (_state.value.busy) stop()
+        val conv = _conversations.value.firstOrNull { it.id == id } ?: return
+        currentId = id
+        wireHistory = rebuildWire(conv.messages)
+        _state.value = _state.value.copy(
+            messages = conv.messages,
+            error = null,
+            phase = AiState.Phase.IDLE,
+            activity = "",
+            currentId = id,
+        )
+    }
+
+    /** 全部删掉：设置里那个「清空对话记录」用的，账本一条不动 */
+    fun clearAllConversations() {
+        if (_state.value.busy) stop()
+        _conversations.value = emptyList()
+        currentId = null
+        wireHistory = mutableListOf()
+        _state.value = _state.value.copy(
+            messages = emptyList(),
+            error = null,
+            phase = AiState.Phase.IDLE,
+            activity = "",
+            currentId = null,
+        )
+        scope.launch(Dispatchers.IO) { chatStore.save(emptyList()) }
+    }
+
+    fun deleteConversation(id: String) {
+        _conversations.value = _conversations.value.filter { it.id != id }
+        if (currentId == id) {
+            currentId = null
+            wireHistory = mutableListOf()
+            _state.value = _state.value.copy(
+                messages = emptyList(),
+                phase = AiState.Phase.IDLE,
+                activity = "",
+                currentId = null,
+            )
+        }
+        scope.launch(Dispatchers.IO) { chatStore.save(_conversations.value) }
     }
 
     fun clearError() {
@@ -447,9 +538,17 @@ class AiEngine(
 
     private fun persist() {
         val messages = _state.value.messages
+        val id = currentId ?: return
         if (messages.isEmpty()) return
-        val snapshot = messages.takeLast(60)
-        scope.launch(Dispatchers.IO) { chatStore.save(snapshot) }
+        val conv = Conversation(
+            id = id,
+            title = AiChatStore.titleOf(messages),
+            updatedAt = System.currentTimeMillis(),
+            messages = messages.takeLast(60),
+        )
+        _conversations.value = (_conversations.value.filter { it.id != id } + conv)
+            .sortedByDescending { it.updatedAt }
+        scope.launch(Dispatchers.IO) { chatStore.save(_conversations.value) }
     }
 
     private fun nextId(prefix: String): String = "${prefix}_${ids.incrementAndGet()}"
@@ -497,7 +596,10 @@ class AiEngine(
             appendLine("- 任何具体数字都必须来自工具。问「这个月花了多少」先调 summarize_month；问某笔消费调 search_entries。")
             appendLine("- 一次查不全就多查几次：先看汇总，再钻进最大的那个分类。这是正常的，别偷懒。")
             appendLine("- 账本里查得到的事，不要上网搜；账本里没有的（行情、政策、汇率）才用 web_search。")
-            appendLine("- 你不能改账本：没有增删改记录的权限。用户要记账时，让他在「流水」页点右下角的加号。")
+            appendLine("- 你能记账、改账、删账，但**只有用户在这句话里明确要求时才动手**；没让他记就别记。")
+            appendLine("- 记账用 add_entry：金额按元，日期不传就是今天。改和删要先 search_entries 拿到 [#短id]，再拿着它去改。")
+            appendLine("- 删是不可逆的：用户说得含糊（「把那个删了」）就先问清楚是哪一笔，不要猜。")
+            appendLine("- 动手之前一句话说清你要做什么，动完一句话说清做了什么、结果是什么。")
             appendLine()
             appendLine("## 这份账本")
             appendLine(LedgerTools.coverage(ledger))

@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Settings
@@ -314,6 +315,8 @@ fun PotRoot(
     // 只把那一行放回去账就歪了。
     var undoSnapshot by remember { mutableStateOf<Ledger?>(null) }
     var toast by remember { mutableStateOf<String?>(null) }
+    // AI 的历史对话抽屉：按钮在顶栏左上角，内容由 AiScreen 自己画
+    var aiHistoryOpen by remember { mutableStateOf(false) }
     // 长按某一行流水之后等确认的那一条
     var pendingDelete by remember { mutableStateOf<Entry?>(null) }
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
@@ -550,6 +553,11 @@ fun PotRoot(
         if (!aiPrefs.showTab && route == TAB_AI) selectTab("overview")
     }
 
+    // 离开 AI 页就把抽屉收掉，免得下次点回来它自己还开着
+    LaunchedEffect(route) {
+        if (route != TAB_AI) aiHistoryOpen = false
+    }
+
     val stateHolder = rememberSaveableStateHolder()
 
     // 编辑页展开时后面这一页要缩一点：跟 iOS 推一张卡片上来时后面的页面后退一格是同一个意思，
@@ -592,6 +600,12 @@ fun PotRoot(
                         // 否则从已经滚上去的资产页点进股票时，顶栏会先"弹开"到展开态再收，那一下最扎眼。
                         collapse = { collapses[routeNow] ?: collapses[lastTab] ?: 0f },
                         hidden = overlay,
+                        // 只有站在 AI 这一页才给历史入口：别的页面没有「之前聊了什么」
+                        leadingAction = if (!overlay && route == TAB_AI) {
+                            { HeaderAction(Icons.Outlined.History, "对话记录") { aiHistoryOpen = true } }
+                        } else {
+                            null
+                        },
                     )
                     // 底栏不占布局，浮在内容上面：列表可以滚到胶囊背后，
                     // 左右两侧露出页面内容（BiliPai 那种悬浮效果），而不是一条实心横栏把内容切掉。
@@ -688,7 +702,12 @@ fun PotRoot(
                                         onOpenWallet = { openWallet(it) },
                                     )
 
-                                    current == "ai" -> AiScreen(vm = vm)
+                                    current == "ai" -> AiScreen(
+                                        vm = vm,
+                                        historyOpen = aiHistoryOpen,
+                                        onCloseHistory = { aiHistoryOpen = false },
+                                        onToast = { toast = it },
+                                    )
 
                                     current == ROUTE_AI_SETTINGS -> AiSettingsScreen(
                                         vm = vm,
@@ -1045,14 +1064,15 @@ fun PotRoot(
                 // 选中态沿用 lastTab，退场那 200ms 里高亮不会先跳一下。
                 AnimatedVisibility(
                     // 键盘弹起来的时候整条让位：正在打字的人不需要切 tab，
-                    // 而它压在输入框下面会把字顶走，AI 页尤其明显
+                    // 而它压在输入框下面会把字顶走。
+                    // 退场/入场和输入框的回落用同一个 220ms，两边同频就不会看着断成两截
                     visible = !overlay && !keyboardOpen,
                     enter = slideInVertically(
-                        animationSpec = tween(220, easing = FastOutSlowInEasing),
-                    ) { height -> height } + fadeIn(tween(160)),
-                    exit = slideOutVertically(
                         animationSpec = tween(200, easing = FastOutSlowInEasing),
-                    ) { height -> height } + fadeOut(tween(120)),
+                    ) { height -> height } + fadeIn(tween(150)),
+                    exit = slideOutVertically(
+                        animationSpec = tween(180, easing = FastOutSlowInEasing),
+                    ) { height -> height } + fadeOut(tween(110)),
                     modifier = Modifier.align(Alignment.BottomCenter),
                     label = "bottomBar",
                 ) {
@@ -1212,6 +1232,8 @@ private fun PotHeader(
     icon: ImageVector,
     collapse: () -> Float,
     hidden: Boolean,
+    /** 标题左边那个圆钮（AI 页的对话记录）。没有就不占位置 */
+    leadingAction: (@Composable () -> Unit)? = null,
 ) {
     val colors = LocalPotColors.current
     // 进叠加页时顶栏让位到底，但 statusBarsPadding 还在，所以最后仍留状态栏那一截，
@@ -1262,10 +1284,7 @@ private fun PotHeader(
             .padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
     ) {
         Spacer(Modifier.weight(1f))
-        // 换 tab 时图标和标题是淡着换的，不是"啪"地翻一下
-        Crossfade(
-            targetState = title to icon,
-            animationSpec = tween(170),
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer {
@@ -1273,30 +1292,42 @@ private fun PotHeader(
                     alpha = textFade
                     translationY = -10.dp.toPx() * hide
                 },
-            label = "headerTitle",
-        ) { (text, mark) ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = mark,
-                    contentDescription = null,
-                    tint = colors.brand,
-                    modifier = Modifier.size(markSize),
-                )
-                Spacer(Modifier.width((9f + (6.5f - 9f) * c).dp))
-                Text(
-                    text = text,
-                    fontSize = titleSize.sp,
-                    lineHeight = (titleSize * 1.28f).sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.3).sp,
-                    color = colors.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (leadingAction != null) {
+                leadingAction()
+                Spacer(Modifier.width(10.dp))
+            }
+            // 换 tab 时图标和标题是淡着换的，不是"啪"地翻一下
+            Crossfade(
+                targetState = title to icon,
+                animationSpec = tween(170),
+                modifier = Modifier.weight(1f),
+                label = "headerTitle",
+            ) { (text, mark) ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = mark,
+                        contentDescription = null,
+                        tint = colors.brand,
+                        modifier = Modifier.size(markSize),
+                    )
+                    Spacer(Modifier.width((9f + (6.5f - 9f) * c).dp))
+                    Text(
+                        text = text,
+                        fontSize = titleSize.sp,
+                        lineHeight = (titleSize * 1.28f).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.3).sp,
+                        color = colors.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
             }
         }
         // 说明这一行跟着收起一起被压扁（同时已经淡到看不见），
@@ -1313,6 +1344,31 @@ private fun PotHeader(
                 )
             }
         }
+    }
+}
+
+/** 顶栏左边那颗小圆钮：一个动作，一个图标，不写字 */
+@Composable
+private fun HeaderAction(
+    icon: ImageVector,
+    hint: String,
+    onClick: () -> Unit,
+) {
+    val colors = LocalPotColors.current
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .background(colors.panel2)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon,
+            contentDescription = hint,
+            tint = colors.ink3,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 

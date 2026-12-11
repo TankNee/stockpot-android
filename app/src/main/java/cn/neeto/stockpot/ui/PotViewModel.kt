@@ -567,6 +567,8 @@ class PotViewModel(app: Application) : AndroidViewModel(app) {
             ledgerProvider = { store.data.value },
             quotesProvider = { _quotes.value },
             ratesProvider = { _rates.value },
+            // AI 改账走的是和界面同一条路：立刻落盘、立刻同步，撤销/云同步都照常
+            ledgerWriter = { next -> store.update { next } },
         )
     }
 

@@ -42,9 +42,14 @@ import cn.neeto.stockpot.ui.theme.PotColors
 fun MarkdownText(
     text: String,
     modifier: Modifier = Modifier,
+    /** 正文放大一档：AI 的回答是这一页的主体，用版本说明那套 13sp 太小了 */
+    large: Boolean = false,
 ) {
     val colors = LocalPotColors.current
     val blocks = remember(text) { parseMarkdown(text) }
+    // 大小两套字号，其余排版逻辑完全一样，不为了 AI 再复制一份解析
+    val bodySize = if (large) 15.5.sp else 13.sp
+    val bodyLine = if (large) 25.sp else 19.sp
     Column(modifier) {
         blocks.forEachIndexed { index, block ->
             if (index > 0) {
@@ -61,13 +66,13 @@ fun MarkdownText(
             when (block) {
                 is MdBlock.Heading -> Text(
                     text = inline(block.text, colors),
-                    fontSize = when (block.level) {
-                        1 -> 17.sp
-                        2 -> 15.sp
-                        3 -> 14.sp
-                        else -> 13.sp
-                    },
-                    lineHeight = 22.sp,
+                    fontSize = (when (block.level) {
+                        1 -> 17f
+                        2 -> 15f
+                        3 -> 14f
+                        else -> 13f
+                    } * if (large) 1.12f else 1f).sp,
+                    lineHeight = if (large) 26.sp else 22.sp,
                     fontWeight = FontWeight.Medium,
                     color = colors.ink,
                 )
@@ -85,9 +90,9 @@ fun MarkdownText(
                             Spacer(Modifier.width(9.dp))
                             Text(
                                 text = inline(item, colors),
-                                style = MaterialTheme.typography.bodySmall,
+                                fontSize = bodySize,
                                 color = colors.ink2,
-                                lineHeight = 19.sp,
+                                lineHeight = bodyLine,
                                 modifier = Modifier.weight(1f),
                             )
                         }
@@ -99,15 +104,15 @@ fun MarkdownText(
                         Row(Modifier.fillMaxWidth()) {
                             Text(
                                 text = "${block.start + order}.",
-                                fontSize = 12.sp,
+                                fontSize = if (large) 14.sp else 12.sp,
                                 color = colors.ink3,
                                 modifier = Modifier.width(18.dp),
                             )
                             Text(
                                 text = inline(item, colors),
-                                style = MaterialTheme.typography.bodySmall,
+                                fontSize = bodySize,
                                 color = colors.ink2,
-                                lineHeight = 19.sp,
+                                lineHeight = bodyLine,
                                 modifier = Modifier.weight(1f),
                             )
                         }
@@ -125,9 +130,9 @@ fun MarkdownText(
                     Spacer(Modifier.width(9.dp))
                     Text(
                         text = inline(block.text, colors),
-                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = if (large) 14.5.sp else 13.sp,
                         color = colors.ink3,
-                        lineHeight = 19.sp,
+                        lineHeight = if (large) 23.sp else 19.sp,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -141,8 +146,8 @@ fun MarkdownText(
                 ) {
                     Text(
                         text = block.lines.joinToString("\n"),
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
+                        fontSize = if (large) 13.sp else 12.sp,
+                        lineHeight = if (large) 19.sp else 18.sp,
                         fontFamily = FontFamily.Monospace,
                         color = colors.ink2,
                     )
@@ -150,9 +155,9 @@ fun MarkdownText(
 
                 is MdBlock.Para -> Text(
                     text = inline(block.text, colors),
-                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = bodySize,
                     color = colors.ink2,
-                    lineHeight = 19.sp,
+                    lineHeight = bodyLine,
                 )
 
                 MdBlock.Rule -> Hairline()
