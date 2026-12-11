@@ -1,6 +1,7 @@
 package cn.neeto.stockpot.ui.components.ai
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -17,6 +18,8 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -85,11 +88,18 @@ fun AiProcessBar(
         steps > 0 -> "已思考 $seconds · 查了 $steps 步"
         else -> "已思考 $seconds"
     }
+    // 不用 ripple：点了之后一层灰白的水波会漫过整行，看着像蒙了块雾。
+    // 按下时把字色压深一点就够了，反馈还在，但没有那层"阴影"
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .clickable { onToggle() }
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+            ) { onToggle() }
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -115,7 +125,11 @@ fun AiProcessBar(
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            color = if (running) colors.brandInk else colors.ink3,
+            color = when {
+                running -> colors.brandInk
+                pressed -> colors.ink2
+                else -> colors.ink3
+            },
         )
         Spacer(Modifier.width(4.dp))
         val arrow by animateFloatAsState(
@@ -223,13 +237,25 @@ fun AiToolCard(block: Block.Tool) {
     var open by rememberSaveable(block.id) { mutableStateOf(false) }
     val running = block.state == ToolState.RUNNING
 
+    // 点一下不铺水波：那张半透明的圆形波纹铺在卡上会被当成"阴影"，
+    // 而这张卡本身没有投影。按下时只把底色压深半档，轻但够用
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val cardColor by animateColorAsState(
+        targetValue = if (pressed) colors.panel else colors.panel2,
+        animationSpec = tween(120),
+        label = "toolCardTint",
+    )
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(colors.panel2)
+            .background(cardColor)
             .border(1.dp, colors.line, RoundedCornerShape(12.dp))
-            .clickable { open = !open }
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+            ) { open = !open }
             .animateContentSize(spring(dampingRatio = 0.9f, stiffness = 420f)),
     ) {
         Row(

@@ -25,6 +25,47 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import java.util.concurrent.atomic.AtomicLong
 
+/**
+ * 把历史剪成接口能接受的样子。
+ *
+ * 两个坑都来自「截断」：取最近 N 条时，如果正好切在工具调用中间，
+ * 就会剩下一条没有前因的 `tool` 消息，或者一条说了要调工具却没给结果的 assistant。
+ * 前者接口直接 400（Messages with role 'tool' must be a response to a preceding
+ * message with 'tool_calls'），后者会被当成没干完的活。
+ * 这里按「一问一答一组工具」重新配对，配不上的整段丢掉，宁可少一点历史。
+ */
+internal fun sanitizeWire(messages: List<WireMessage>): List<WireMessage> {
+    val out = mutableListOf<WireMessage>()
+    var i = 0
+    while (i < messages.size) {
+        val msg = messages[i]
+        val calls = msg.tool_calls
+        if (msg.role == "assistant" && !calls.isNullOrEmpty()) {
+            val need = calls.map { it.id }.filter { it.isNotBlank() }.toSet()
+            val answers = mutableListOf<WireMessage>()
+            var j = i + 1
+            while (j < messages.size && messages[j].role == "tool") {
+                answers += messages[j]
+                j++
+            }
+            val got = answers.mapNotNull { it.tool_call_id }.filter { it.isNotBlank() }.toSet()
+            if (need.isNotEmpty() && got.containsAll(need)) {
+                out += msg
+                out += answers
+            } else if (!msg.content.isNullOrBlank()) {
+                // 结果不齐：只保留它说的话，别让模型看到一个永远等不到结果的调用
+                out += WireMessage(role = "assistant", content = msg.content)
+            }
+            i = j
+            continue
+        }
+        // 没有前因的 tool：丢掉
+        if (msg.role != "tool") out += msg
+        i++
+    }
+    return out
+}
+
 /** 界面要的全部状态。一次只跑一件事，所以一个状态对象就够，不用事件总线。 */
 data class AiState(
     val messages: List<ChatMessage> = emptyList(),
@@ -86,6 +127,9 @@ class AiEngine(
     private var currentId: String? = null
 
     private var job: Job? = null
+
+    /** 上一轮失败的原文。兜底用：弄清是「历史断了」还是「这次真的错了」 */
+    private var lastFailure: String? = null
 
     /** 这两样在会话里不持久化，重启后从界面消息重建 */
     private var wireHistory: MutableList<WireMessage> = mutableListOf()
@@ -290,11 +334,29 @@ class AiEngine(
         val tools = collectTools(settings)
         val system = systemPrompt(settings)
         var rounds = 0
+        var recovered = false
 
         try {
             while (true) {
                 val outcome = streamOnce(replyId, settings, system, tools)
-                if (outcome == null) return // 被取消或者已经报错，streamOnce 自己写好了状态
+                if (outcome == null) {
+                    val why = lastFailure
+                    // 兜底：如果接口是嫌历史里的工具上下文断了，而不是这次问得不对，
+                    // 就把历史按正文重建、把这一轮擦干净再问一次。只重试一次，不至于打转
+                    if (!recovered && why != null && looksLikeBrokenToolHistory(why)) {
+                        recovered = true
+                        lastFailure = null
+                        wireHistory = rebuildWire(_state.value.messages.filter { it.id != replyId })
+                        updateReply(replyId) { it.copy(blocks = emptyList(), status = MsgStatus.STREAMING) }
+                        _state.value = _state.value.copy(
+                            phase = AiState.Phase.THINKING,
+                            activity = "",
+                            error = null,
+                        )
+                        continue
+                    }
+                    return // 被取消或者已经报错，streamOnce 自己写好了状态
+                }
 
                 if (outcome.calls.isEmpty()) {
                     finish(replyId, MsgStatus.DONE)
@@ -397,6 +459,7 @@ class AiEngine(
         }
 
         if (failed != null) {
+            lastFailure = failed
             updateReply(replyId) { msg ->
                 msg.copy(blocks = msg.blocks + Block.Error(failed), status = MsgStatus.FAILED)
             }
@@ -461,7 +524,8 @@ class AiEngine(
 
             val started = System.currentTimeMillis()
             val result = try {
-                tool.run(args, ctx)
+                // 写账本要落盘，别在主线程干
+                withContext(Dispatchers.IO) { tool.run(args, ctx) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -551,13 +615,20 @@ class AiEngine(
         scope.launch(Dispatchers.IO) { chatStore.save(_conversations.value) }
     }
 
+    /** 接口在抱怨历史里的工具上下文，而不是这次的问题本身 */
+    private fun looksLikeBrokenToolHistory(message: String): Boolean {
+        val text = message.lowercase()
+        return ("role 'tool'" in text || "role \"tool\"" in text || "tool_calls" in text) &&
+            ("preceding" in text || "must be" in text || "sequence" in text || "followed" in text)
+    }
+
     private fun nextId(prefix: String): String = "${prefix}_${ids.incrementAndGet()}"
 
     /* ------------------------------ 提示词 ------------------------------ */
 
     private fun buildMessages(system: String, settings: AiSettings): List<WireMessage> {
         val history = wireHistory.takeLast(settings.historyTurns.coerceIn(2, 40))
-        return listOf(WireMessage(role = "system", content = system)) + history
+        return listOf(WireMessage(role = "system", content = system)) + sanitizeWire(history)
     }
 
     private fun rebuildWire(messages: List<ChatMessage>): MutableList<WireMessage> {

@@ -118,8 +118,6 @@ import kotlinx.coroutines.withContext
 @Composable
 fun AiScreen(
     vm: PotViewModel,
-    historyOpen: Boolean = false,
-    onCloseHistory: () -> Unit = {},
     onToast: (String) -> Unit = {},
 ) {
     val state by vm.ai.state.collectAsStateWithLifecycle()
@@ -129,7 +127,8 @@ fun AiScreen(
     val configured = settings.baseUrl.isNotBlank() && settings.apiKey.isNotBlank()
     val density = LocalDensity.current
     // 键盘弹起来的时候底栏会自动让位（见 PotRoot），输入框也就跟着落到键盘上沿
-    val keyboardOpen = with(density) { WindowInsets.ime.getBottom(this) } > 0
+    val imeDp = with(density) { WindowInsets.ime.getBottom(this).toDp() }
+    val keyboardOpen = imeDp > 0.dp
 
     // 待发送的附件。发送之后清空；没发就离开这页也不该留着，所以不放 rememberSaveable
     var pending by remember { mutableStateOf<List<AiAttachment>>(emptyList()) }
@@ -168,6 +167,7 @@ fun AiScreen(
             activity = state.activity,
             enabled = configured,
             keyboardOpen = keyboardOpen,
+            imeDp = imeDp,
             model = settings.model,
             attachments = pending,
             onAttach = { attachSheet = true },
@@ -223,24 +223,6 @@ fun AiScreen(
             )
             Spacer(Modifier.height(8.dp))
         }
-    }
-
-    if (historyOpen) {
-        val conversations by vm.ai.conversations.collectAsStateWithLifecycle()
-        AiHistorySheet(
-            conversations = conversations,
-            currentId = state.currentId,
-            onOpen = {
-                vm.ai.openConversation(it)
-                onCloseHistory()
-            },
-            onDelete = { vm.ai.deleteConversation(it) },
-            onNew = {
-                vm.ai.newChat()
-                onCloseHistory()
-            },
-            onDismiss = onCloseHistory,
-        )
     }
 }
 
@@ -681,6 +663,7 @@ private fun AiComposer(
     activity: String,
     enabled: Boolean,
     keyboardOpen: Boolean,
+    imeDp: androidx.compose.ui.unit.Dp,
     model: String,
     attachments: List<AiAttachment> = emptyList(),
     onAttach: () -> Unit = {},
@@ -702,11 +685,13 @@ private fun AiComposer(
         onSend(text, attachments)
     }
 
-    // 键盘收起时输入栏要落回底栏上方那 76dp。这一下必须跟键盘回落同一个节奏，
-    // 之前是瞬间跳过去的，底栏又晚半拍滑回来，两段动作接不上才显割裂
+    // 输入栏要落在「键盘上沿」和「底栏上沿」这两条线里更高的那条上。
+    // 键盘够高时贴着键盘（8dp 缝）；键盘矮（或没弹）时至少要让开底栏那 76dp，
+    // 否则栏会从输入框底下露出半截来。底栏现在不退了，所以这里得自己算。
+    val liftTarget = if (imeDp <= 0.dp) 76.dp else maxOf(8.dp, 84.dp - imeDp)
     val lift by animateDpAsState(
-        targetValue = if (keyboardOpen) 8.dp else 76.dp,
-        animationSpec = tween(220, easing = FastOutSlowInEasing),
+        targetValue = liftTarget,
+        animationSpec = tween(200, easing = FastOutSlowInEasing),
         label = "composerLift",
     )
 
@@ -912,120 +897,6 @@ private fun SendButton(
     }
 }
 
-/* ------------------------------ 历史对话 ------------------------------ */
-
-/**
- * 聊过的所有对话。
- *
- * 按更新时间倒序，标题就是那一段的第一句话——用户找的是「上次问房租那次」，
- * 不是「对话 #14」。删除只删这一段，账本一条不动。
- */
-@Composable
-private fun AiHistorySheet(
-    conversations: List<Conversation>,
-    currentId: String?,
-    onOpen: (String) -> Unit,
-    onDelete: (String) -> Unit,
-    onNew: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colors = LocalPotColors.current
-    PotSheet(onDismiss = onDismiss) {
-        Text("对话记录", style = MaterialTheme.typography.titleLarge, color = colors.ink)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "共 ${conversations.size} 段。点一段接着聊，左上角随时能换。",
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.ink3,
-        )
-        Spacer(Modifier.height(12.dp))
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(colors.brandTint)
-                .clickable { onNew() }
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                Icons.Outlined.AddComment,
-                contentDescription = null,
-                tint = colors.brandInk,
-                modifier = Modifier.size(17.dp),
-            )
-            Spacer(Modifier.width(10.dp))
-            Text(
-                "开始新对话",
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.brandInk,
-            )
-        }
-
-        if (conversations.isEmpty()) {
-            Text(
-                "还没有聊过。问一句就有了。",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.ink3,
-                modifier = Modifier.padding(vertical = 22.dp),
-            )
-        } else {
-            Spacer(Modifier.height(8.dp))
-            LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                items(conversations, key = { it.id }) { conv ->
-                    val active = conv.id == currentId
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onOpen(conv.id) }
-                            .padding(start = 10.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = conv.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (active) colors.brandInk else colors.ink,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "${conv.messages.size} 条 · ${aiTime(conv.updatedAt)}" +
-                                    if (active) " · 当前" else "",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (active) colors.brandInk else colors.ink3,
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Box(
-                            Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .clickable { onDelete(conv.id) },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                Icons.Outlined.Delete,
-                                contentDescription = "删除这段对话",
-                                tint = colors.ink3,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-    }
-}
-
-private val aiTimeFormat = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
-
-private fun aiTime(at: Long): String =
-    if (at <= 0L) "" else aiTimeFormat.format(Date(at))
 
 /* ------------------------------ 附件 ------------------------------ */
 

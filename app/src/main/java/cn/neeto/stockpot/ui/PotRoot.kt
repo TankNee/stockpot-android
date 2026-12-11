@@ -112,6 +112,7 @@ import cn.neeto.stockpot.core.model.Wallet
 import cn.neeto.stockpot.core.util.Documents
 import androidx.compose.material.icons.outlined.Undo
 import cn.neeto.stockpot.ui.components.PotPillButton
+import cn.neeto.stockpot.ui.components.ai.AiHistoryDrawer
 import cn.neeto.stockpot.ui.components.EditorAnim
 import cn.neeto.stockpot.ui.components.EditorReveal
 import cn.neeto.stockpot.ui.components.Haptic
@@ -463,8 +464,10 @@ fun PotRoot(
 
     // 叠加页之间也有层级：项目详情返回项目列表，项目列表返回原 tab；
     // 退回 tab 之后继续按返回，就按访问轨迹一层层往回走。
-    BackHandler(enabled = overlay || trail.size > 1) {
-        if (overlay) {
+    BackHandler(enabled = aiHistoryOpen || overlay || trail.size > 1) {
+        if (aiHistoryOpen) {
+            aiHistoryOpen = false
+        } else if (overlay) {
             popOverlay()
         } else {
             val next = trail.dropLast(1)
@@ -600,8 +603,9 @@ fun PotRoot(
                         // 否则从已经滚上去的资产页点进股票时，顶栏会先"弹开"到展开态再收，那一下最扎眼。
                         collapse = { collapses[routeNow] ?: collapses[lastTab] ?: 0f },
                         hidden = overlay,
-                        // 只有站在 AI 这一页才给历史入口：别的页面没有「之前聊了什么」
-                        leadingAction = if (!overlay && route == TAB_AI) {
+                        // 只有站在 AI 这一页才给历史入口：别的页面没有「之前聊了什么」。
+                        // 放右上角：左手拿手机时拇指正好够得着，也和「回上一页」的左上角分开
+                        trailingAction = if (!overlay && route == TAB_AI) {
                             { HeaderAction(Icons.Outlined.History, "对话记录") { aiHistoryOpen = true } }
                         } else {
                             null
@@ -704,8 +708,6 @@ fun PotRoot(
 
                                     current == "ai" -> AiScreen(
                                         vm = vm,
-                                        historyOpen = aiHistoryOpen,
-                                        onCloseHistory = { aiHistoryOpen = false },
                                         onToast = { toast = it },
                                     )
 
@@ -1063,10 +1065,10 @@ fun PotRoot(
                 // 免得一页「账号 / 项目详情」底下还压着导航，看着像还没进去。
                 // 选中态沿用 lastTab，退场那 200ms 里高亮不会先跳一下。
                 AnimatedVisibility(
-                    // 键盘弹起来的时候整条让位：正在打字的人不需要切 tab，
-                    // 而它压在输入框下面会把字顶走。
-                    // 退场/入场和输入框的回落用同一个 220ms，两边同频就不会看着断成两截
-                    visible = !overlay && !keyboardOpen,
+                    // 键盘弹起时不退场：它本来就被键盘盖住了，退场只会在键盘落下那一刻
+                    // 先空一拍再滑回来——那半拍就是看着"卡"的来源。让它待着，
+                    // 键盘一走就是自然露出来，输入框同时落回它上面
+                    visible = !overlay,
                     enter = slideInVertically(
                         animationSpec = tween(200, easing = FastOutSlowInEasing),
                     ) { height -> height } + fadeIn(tween(150)),
@@ -1177,6 +1179,26 @@ fun PotRoot(
                     )
                 }
             }
+
+            // 对话记录侧边栏：压在整页之上（连顶栏一起盖），从左边推出来。
+            // 只在 AI 页会被打开，但仍然放在根布局这一层——放在页面里的话，
+            // 它只能盖到内容区，顶栏和底栏会露在外面，看着像个半成品
+            val conversations by vm.ai.conversations.collectAsStateWithLifecycle()
+            AiHistoryDrawer(
+                open = aiHistoryOpen,
+                conversations = conversations,
+                currentId = vm.ai.state.collectAsStateWithLifecycle().value.currentId,
+                onDismiss = { aiHistoryOpen = false },
+                onOpen = { id ->
+                    vm.ai.openConversation(id)
+                    aiHistoryOpen = false
+                },
+                onDelete = { vm.ai.deleteConversation(it) },
+                onNew = {
+                    vm.ai.newChat()
+                    aiHistoryOpen = false
+                },
+            )
         }
     }
 
@@ -1232,8 +1254,8 @@ private fun PotHeader(
     icon: ImageVector,
     collapse: () -> Float,
     hidden: Boolean,
-    /** 标题左边那个圆钮（AI 页的对话记录）。没有就不占位置 */
-    leadingAction: (@Composable () -> Unit)? = null,
+    /** 标题右边那个圆钮（AI 页的对话记录）。没有就不占位置 */
+    trailingAction: (@Composable () -> Unit)? = null,
 ) {
     val colors = LocalPotColors.current
     // 进叠加页时顶栏让位到底，但 statusBarsPadding 还在，所以最后仍留状态栏那一截，
@@ -1294,10 +1316,6 @@ private fun PotHeader(
                 },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (leadingAction != null) {
-                leadingAction()
-                Spacer(Modifier.width(10.dp))
-            }
             // 换 tab 时图标和标题是淡着换的，不是"啪"地翻一下
             Crossfade(
                 targetState = title to icon,
@@ -1328,6 +1346,10 @@ private fun PotHeader(
                         modifier = Modifier.weight(1f, fill = false),
                     )
                 }
+            }
+            if (trailingAction != null) {
+                Spacer(Modifier.width(8.dp))
+                trailingAction()
             }
         }
         // 说明这一行跟着收起一起被压扁（同时已经淡到看不见），

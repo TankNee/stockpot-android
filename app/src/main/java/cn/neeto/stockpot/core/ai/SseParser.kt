@@ -173,6 +173,12 @@ internal fun humanHttpError(code: Int, body: String): String {
             ?: root["message"]?.jsonPrimitive?.contentOrNull
     }.getOrNull()?.takeIf { it.isNotBlank() }
 
+    // 400 里最常见的是模型名，其次就是历史里的工具上下文断了。
+    // 后者会自动重试一次；重试还不行，这句话才是给人看的
+    if (code == 400 && (body.contains("tool_calls") || body.contains("role 'tool'"))) {
+        return "这段对话的工具调用上下文断了，已经清掉重试过一次。还不行就换一段新对话继续。"
+    }
+
     val shortcut = when (code) {
         400 -> "请求被拒了，可能是模型名写错了"
         401, 403 -> "密钥不对，或者没有这个模型的权限"

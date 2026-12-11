@@ -116,6 +116,32 @@ class AiTest {
     }
 
     @Test
+    fun `历史被截断时不留下没前因的工具消息`() {
+        val full = listOf(
+            WireMessage(role = "user", content = "这个月花多少"),
+            WireMessage(
+                role = "assistant",
+                content = null,
+                tool_calls = listOf(WireToolCall(id = "call_1", function = WireFunction("summarize_month", "{}"))),
+            ),
+            WireMessage(role = "tool", content = "支出 718.05", tool_call_id = "call_1"),
+            WireMessage(role = "assistant", content = "花了 718.05"),
+        )
+        // 完整的一问一答一组工具：原样保留
+        assertEquals(4, sanitizeWire(full).size)
+
+        // 从中间切断（真实场景：takeLast 正好切在工具调用里）：
+        // 开头那条 tool 没有前因，必须被丢掉
+        val cut = sanitizeWire(full.drop(2))
+        assertEquals("assistant", cut.first().role)
+        assertTrue(cut.none { it.role == "tool" })
+
+        // 只留下了「说了要调工具」的 assistant、结果被切掉：它不能带着 tool_calls 发出去
+        val orphanCall = sanitizeWire(listOf(full[1], full[3]))
+        assertTrue(orphanCall.none { !it.tool_calls.isNullOrEmpty() })
+    }
+
+    @Test
     fun `200 里包着的错误也要认出来`() {
         assertNull(bodyError("""{"choices":[{"message":{"content":"hi"}}]}"""))
         assertTrue(bodyError("""{"error":{"message":"no available channel"}}""")!!.contains("channel"))
