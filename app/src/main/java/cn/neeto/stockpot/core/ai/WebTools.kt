@@ -5,12 +5,14 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -34,6 +36,17 @@ object WebTools {
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)
+        .build()
+
+    /**
+     * 搜索模型专用的长超时。
+     *
+     * 带搜索的模型是真去网上翻：先想、再搜、再读、再总结，一次三十几秒很正常。
+     * 用普通接口那个 25 秒，永远只能拿到一个「超时」。
+     */
+    private val slowHttp = http.newBuilder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
         .build()
 
     fun all(): List<AiTool> = listOf(
@@ -66,15 +79,157 @@ object WebTools {
             if (!settings.webSearch) {
                 return@AiTool ToolResult.Fail("联网搜索没打开。")
             }
-            if (settings.searchKey.isBlank()) {
+            val query = args.str("query") ?: return@AiTool ToolResult.Fail("没给搜索词。")
+            // DeepSeek 那一路用的是主接口的 key，独立搜索服务的 key 可以不填
+            if (settings.searchProvider != SEARCH_DEEPSEEK && settings.searchKey.isBlank()) {
                 return@AiTool ToolResult.Fail("联网搜索没有填密钥，去设置里补一个。")
             }
-            val query = args.str("query") ?: return@AiTool ToolResult.Fail("没给搜索词。")
             val limit = ((args["max_results"] ?: args["limit"])?.jsonPrimitive?.contentOrNull
                 ?.toIntOrNull() ?: 5).coerceIn(1, 8)
-            search(settings, query, limit)
+            if (settings.searchProvider == SEARCH_DEEPSEEK) {
+                searchByModel(settings, query)
+            } else {
+                search(settings, query, limit)
+            }
         },
     )
+
+    /**
+     * 用「带搜索的模型」去搜，两条路都试。
+     *
+     * 一是 `chat/completions` 直接点一个 `-search` 模型：搜索在服务端做完，
+     * 回来的就是摘要，最省事。二是 OpenAI 的 `responses` 接口带 `web_search` 工具：
+     * 有的网关（比如阿里那几家模型）只在这个口子上放搜索。
+     *
+     * 先走第一条，被拒（模型不存在 / 说搜索只支持 responses）再走第二条。
+     * 两条都失败就把两句话都带回去，别让人对着一个 403 猜。
+     */
+    private suspend fun searchByModel(settings: AiSettings, query: String): ToolResult {
+        val chat = tryChatSearch(settings, query)
+        if (chat is ToolResult.Ok) return chat
+        val responses = tryResponsesSearch(settings, query)
+        if (responses is ToolResult.Ok) return responses
+        val first = (chat as? ToolResult.Fail)?.text.orEmpty()
+        val second = (responses as? ToolResult.Fail)?.text.orEmpty()
+        return ToolResult.Fail(
+            "搜索没通。chat 接口：${first.take(120)}；responses 接口：${second.take(120)}。" +
+                "换个这个接口真的支持的搜索模型再试（有的网关上叫 qwen3.5-plus-search）。",
+        )
+    }
+
+    private suspend fun tryChatSearch(settings: AiSettings, query: String): ToolResult =
+        withContext(Dispatchers.IO) {
+            val model = settings.searchModel.trim().ifBlank { "deepseek-v3-search" }
+            val request = runCatching {
+                Request.Builder()
+                    .url(completionsUrl(settings.baseUrl))
+                    .post(
+                        buildJsonObject {
+                            put("model", model)
+                            put("temperature", 0.2)
+                            put("stream", false)
+                            putJsonArray("messages") {
+                                add(buildJsonObject { put("role", "system"); put("content", SEARCH_PROMPT) })
+                                add(buildJsonObject { put("role", "user"); put("content", query) })
+                            }
+                        }.toString().toRequestBody(JSON_MEDIA),
+                    )
+                    .header("Authorization", "Bearer ${settings.apiKey.trim()}")
+                    .header("Content-Type", "application/json")
+                    .build()
+            }.getOrNull() ?: return@withContext ToolResult.Fail("搜索地址不对")
+
+            try {
+                slowHttp.newCall(request).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        return@withContext ToolResult.Fail(readable(body, response.code))
+                    }
+                    val text = runCatching {
+                        val root = json.parseToJsonElement(body).jsonObject
+                        root["choices"]?.jsonArray?.firstOrNull()?.jsonObject
+                            ?.get("message")?.jsonObject
+                            ?.get("content")?.jsonPrimitive?.contentOrNull
+                    }.getOrNull()
+                    if (text.isNullOrBlank()) ToolResult.Fail("搜索模型没给结果")
+                    else ToolResult.Ok(text.trim(), "查了 $model")
+                }
+            } catch (e: Exception) {
+                ToolResult.Fail("搜索失败：${e.message ?: "网络不通"}")
+            }
+        }
+
+    private suspend fun tryResponsesSearch(settings: AiSettings, query: String): ToolResult =
+        withContext(Dispatchers.IO) {
+            val model = settings.searchModel.trim().ifBlank { "deepseek-v3-search" }
+            val base = settings.baseUrl.trim().trimEnd('/').removeSuffix("/chat/completions")
+            val request = runCatching {
+                Request.Builder()
+                    .url("$base/responses")
+                    .post(
+                        buildJsonObject {
+                            put("model", model)
+                            put("input", query)
+                            putJsonArray("tools") {
+                                add(buildJsonObject { put("type", "web_search") })
+                            }
+                        }.toString().toRequestBody(JSON_MEDIA),
+                    )
+                    .header("Authorization", "Bearer ${settings.apiKey.trim()}")
+                    .header("Content-Type", "application/json")
+                    .build()
+            }.getOrNull() ?: return@withContext ToolResult.Fail("搜索地址不对")
+
+            try {
+                slowHttp.newCall(request).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        return@withContext ToolResult.Fail(readable(body, response.code))
+                    }
+                    val text = runCatching {
+                        val root = json.parseToJsonElement(body).jsonObject
+                        val items = root["output"]?.jsonArray.orEmpty()
+                        items.mapNotNull { element ->
+                            val item = element.jsonObject
+                            if (item["type"]?.jsonPrimitive?.contentOrNull != "message") return@mapNotNull null
+                            item["content"]?.jsonArray?.mapNotNull { part ->
+                                val piece = part.jsonObject
+                                if (piece["type"]?.jsonPrimitive?.contentOrNull == "output_text") {
+                                    piece["text"]?.jsonPrimitive?.contentOrNull
+                                } else {
+                                    null
+                                }
+                            }?.joinToString("\n")
+                        }.joinToString("\n").trim()
+                    }.getOrNull()
+                    if (text.isNullOrBlank()) ToolResult.Fail("搜索模型没给结果")
+                    else ToolResult.Ok(text, "查了 $model · web_search")
+                }
+            } catch (e: Exception) {
+                ToolResult.Fail("搜索失败：${e.message ?: "网络不通"}")
+            }
+        }
+
+    /** 接口把原因塞在 error.message 里，别把整段 JSON 甩给模型 */
+    private fun readable(body: String, code: Int): String {
+        val message = runCatching {
+            json.parseToJsonElement(body).jsonObject["error"]?.jsonObject
+                ?.get("message")?.jsonPrimitive?.contentOrNull
+        }.getOrNull()
+        return "接口返回 $code" + if (message.isNullOrBlank()) "" else "：${message.take(160)}"
+    }
+
+    private fun completionsUrl(base: String): String {
+        val trimmed = base.trim().trimEnd('/')
+        return if (trimmed.endsWith("/chat/completions")) trimmed else "$trimmed/chat/completions"
+    }
+
+    private const val SEARCH_PROMPT =
+        "你是搜索助手。用一句话给出事实性结论，带上数字、日期和出处；查不到就直说查不到，不要编。不超过 200 字。"
+
+    /** 搜索方式的两个取值，和设置里的分段选择器对应 */
+    const val SEARCH_TAVILY = "tavily"
+    const val SEARCH_DEEPSEEK = "deepseek"
 
     private fun readUrl() = AiTool(
         name = "read_url",

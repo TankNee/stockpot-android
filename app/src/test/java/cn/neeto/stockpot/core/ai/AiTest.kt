@@ -116,6 +116,26 @@ class AiTest {
     }
 
     @Test
+    fun `记住和忘掉都落在这份记忆上`() = runBlocking {
+        val saved = mutableListOf<AiMemory>()
+        val access = AiMemoryAccess(
+            list = { saved.toList() },
+            add = { text -> AiMemory("m1", text, 0L).also { saved += it } },
+            remove = { id -> saved.removeAll { it.id == id } },
+        )
+        val tools = MemoryTools.all(access)
+        val remember = tools.first { it.name == "remember" }
+        val forgotten = tools.first { it.name == "forget" }
+
+        val ok = remember.run(args("""{"fact":"不吃辣"}"""), context(ledger())) as ToolResult.Ok
+        assertTrue(ok.text.contains("不吃辣"))
+        assertEquals(1, saved.size)
+
+        forgotten.run(args("""{"id":"m1"}"""), context(ledger()))
+        assertTrue(saved.isEmpty())
+    }
+
+    @Test
     fun `历史被截断时不留下没前因的工具消息`() {
         val full = listOf(
             WireMessage(role = "user", content = "这个月花多少"),

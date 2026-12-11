@@ -1,6 +1,7 @@
 package cn.neeto.stockpot
 
 import android.app.Application
+import cn.neeto.stockpot.core.ai.AiMemoryStore
 import cn.neeto.stockpot.core.ai.AiSettingsStore
 import cn.neeto.stockpot.core.util.Diag
 import cn.neeto.stockpot.core.data.LedgerStore
@@ -34,6 +35,10 @@ class PotApp : Application() {
     lateinit var aiSettings: AiSettingsStore
         private set
 
+    /** AI 的长期记忆。和会话存档分开：换对话、清对话都不该把记住的事一起清掉 */
+    lateinit var aiMemory: AiMemoryStore
+        private set
+
     lateinit var sync: SyncManager
         private set
 
@@ -56,6 +61,7 @@ class PotApp : Application() {
         }
         settings = SettingsStore(this)
         aiSettings = AiSettingsStore(this)
+        aiMemory = AiMemoryStore(this)
         auth = AuthStore(this)
         val api = ApiClient()
         sync = SyncManager(

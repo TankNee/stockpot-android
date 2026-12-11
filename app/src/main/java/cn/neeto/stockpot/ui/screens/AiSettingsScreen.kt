@@ -60,6 +60,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.neeto.stockpot.core.ai.AiProvider
 import cn.neeto.stockpot.core.ai.AiSkill
 import cn.neeto.stockpot.core.ai.AiSkills
+import cn.neeto.stockpot.core.ai.WebTools
 import cn.neeto.stockpot.core.ai.McpServer
 import cn.neeto.stockpot.core.ai.aiProvider
 import cn.neeto.stockpot.core.ai.aiProviders
@@ -89,6 +90,7 @@ fun AiSettingsScreen(
 ) {
     val colors = LocalPotColors.current
     val prefs by vm.aiPrefs.collectAsStateWithLifecycle()
+    val memories by vm.aiMemories.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
     var testing by remember { mutableStateOf(false) }
@@ -321,7 +323,7 @@ fun AiSettingsScreen(
                     SectionTitle("联网")
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "账本里查不到的事（今天的金价、某家店的口碑）才会上网。要用得填一个搜索服务。",
+                        "账本里查不到的事（今天的金价、某家店的口碑）才会上网。要么填一个搜索服务，要么用一个带搜索能力的模型。",
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.ink3,
                         lineHeight = 17.sp,
@@ -330,7 +332,7 @@ fun AiSettingsScreen(
                     Hairline()
                     AiSwitchRow(
                         title = "允许上网搜",
-                        subtitle = "默认用 Tavily，也可以用别的（返回里带 results/title/url 就行）",
+                        subtitle = "搜索服务要另外填 key；选 DeepSeek 那一路就用上面接口的地址和密钥",
                         checked = prefs.webSearch,
                         onChange = { on -> vm.updateAi { it.copy(webSearch = on) } },
                     )
@@ -341,21 +343,53 @@ fun AiSettingsScreen(
                     ) {
                         Column {
                             Spacer(Modifier.height(10.dp))
-                            SheetField(
-                                label = "搜索地址",
-                                value = prefs.searchUrl,
-                                placeholder = "https://api.tavily.com/search",
-                                onValueChange = { v -> vm.updateAi { it.copy(searchUrl = v.trim()) } },
-                                keyboardType = KeyboardType.Uri,
-                            )
+                            // 两条路：独立搜索服务（Tavily 那类），或者带搜索的模型
+                            // （DeepSeek 的 -search，服务端自己搜完给摘要）
+                            LabeledRow("搜哪儿") {
+                                Segmented(
+                                    options = listOf(
+                                        WebTools.SEARCH_TAVILY to "搜索服务",
+                                        WebTools.SEARCH_DEEPSEEK to "DeepSeek",
+                                    ),
+                                    selected = prefs.searchProvider,
+                                    onSelect = { id -> vm.updateAi { it.copy(searchProvider = id) } },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                             Spacer(Modifier.height(12.dp))
-                            SheetField(
-                                label = "搜索密钥",
-                                value = prefs.searchKey,
-                                placeholder = "tvly-…",
-                                onValueChange = { v -> vm.updateAi { it.copy(searchKey = v.trim()) } },
-                                password = true,
-                            )
+                            if (prefs.searchProvider == WebTools.SEARCH_DEEPSEEK) {
+                                SheetField(
+                                    label = "搜索模型",
+                                    value = prefs.searchModel,
+                                    placeholder = "deepseek-v3-search",
+                                    onValueChange = { v -> vm.updateAi { it.copy(searchModel = v.trim()) } },
+                                )
+                                Spacer(Modifier.height(5.dp))
+                                Text(
+                                    "用上面那个接口地址和密钥。先按名字直接调模型；被拒就自动走 " +
+                                        "OpenAI 的 responses + web_search。名字各网关不一样：" +
+                                        "DeepSeek 那边是 deepseek-v3-search，阿里那几家是 qwen3.5-plus-search。",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.ink3,
+                                    lineHeight = 16.sp,
+                                )
+                            } else {
+                                SheetField(
+                                    label = "搜索地址",
+                                    value = prefs.searchUrl,
+                                    placeholder = "https://api.tavily.com/search",
+                                    onValueChange = { v -> vm.updateAi { it.copy(searchUrl = v.trim()) } },
+                                    keyboardType = KeyboardType.Uri,
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                SheetField(
+                                    label = "搜索密钥",
+                                    value = prefs.searchKey,
+                                    placeholder = "tvly-…",
+                                    onValueChange = { v -> vm.updateAi { it.copy(searchKey = v.trim()) } },
+                                    password = true,
+                                )
+                            }
                         }
                     }
                     Spacer(Modifier.height(14.dp))
@@ -437,6 +471,65 @@ fun AiSettingsScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.brandInk,
                         )
+                    }
+                }
+            }
+
+            /* ------------------------------ 记忆 ------------------------------ */
+            item {
+                PotCard(padding = PaddingValues(0.dp)) {
+                    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp)) {
+                        SectionTitle("记忆")
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            "它自己记下来的事。换对话也还在，清对话不会一起清。想删哪条点右边那颗叉。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.ink3,
+                            lineHeight = 17.sp,
+                        )
+                        Spacer(Modifier.height(8.dp))
+
+                        if (memories.isEmpty()) {
+                            Text(
+                                "还没记过什么。跟它说「记住我不吃辣」试试。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.ink3.copy(alpha = 0.8f),
+                                modifier = Modifier.padding(vertical = 10.dp),
+                            )
+                        } else {
+                            memories.forEach { memory ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = memory.text,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.ink2,
+                                        lineHeight = 19.sp,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Box(
+                                        Modifier
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .clickable { vm.ai.forgetMemory(memory.id) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.Delete,
+                                            contentDescription = "删掉这条记忆",
+                                            tint = colors.ink3,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
                     }
                 }
             }

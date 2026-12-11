@@ -34,8 +34,15 @@ data class AiSettings(
     val foldReasoning: Boolean = true,
     /** 允许它上网搜。要在下面填搜索服务的 key，没有就自动跳过 */
     val webSearch: Boolean = false,
+    /**
+     * 走谁去搜：`tavily` 是独立的搜索服务；`deepseek` 是拿一个带搜索能力的模型，
+     * 服务端自己搜完把摘要给回来——省一个 key，也省一次网页抓取。
+     */
+    val searchProvider: String = "tavily",
     val searchUrl: String = "https://api.tavily.com/search",
     val searchKey: String = "",
+    /** DeepSeek 那种「搜索模型」的名字，各家网关的写法不太一样 */
+    val searchModel: String = "deepseek-v3-search",
     /** 用户自己加的一段系统提示，跟在内置的人设后面 */
     val extraPrompt: String = "",
     /** 带进上下文的历史轮数：太多既费钱又容易把眼前的问题冲淡 */

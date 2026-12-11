@@ -555,6 +555,9 @@ class PotViewModel(app: Application) : AndroidViewModel(app) {
     /** AI 的接口设置；设置页读它，改它直接落盘 */
     val aiPrefs = aiSettingsStore.state
 
+    /** AI 记住的事；设置页要列出来，也要能删 */
+    val aiMemories = pot.aiMemory.state
+
     /**
      * 对话引擎。`by lazy` 是因为它的初始化要读会话存档——
      * 装了这个 App 但一次没打开过 AI 页的人，不该在启动时就付这份 IO。
@@ -569,6 +572,7 @@ class PotViewModel(app: Application) : AndroidViewModel(app) {
             ratesProvider = { _rates.value },
             // AI 改账走的是和界面同一条路：立刻落盘、立刻同步，撤销/云同步都照常
             ledgerWriter = { next -> store.update { next } },
+            memoryStore = pot.aiMemory,
         )
     }
 

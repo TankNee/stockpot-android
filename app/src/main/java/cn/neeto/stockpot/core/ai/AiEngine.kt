@@ -111,6 +111,8 @@ class AiEngine(
     private val ratesProvider: () -> Rates,
     /** 让 AI 也能改账本：走的还是界面那条存盘路径，写完立刻落盘、立刻同步 */
     private val ledgerWriter: (Ledger) -> Unit = {},
+    /** 记忆：跨对话留下来的一几句事实 */
+    private val memoryStore: AiMemoryStore? = null,
 ) {
 
     private val llm = LlmClient()
@@ -136,6 +138,13 @@ class AiEngine(
 
     private val ctx = ToolContext(
         ledger = ledgerProvider,
+        memory = memoryStore?.let { store ->
+            AiMemoryAccess(
+                list = { store.state.value },
+                add = { store.add(it) },
+                remove = { store.remove(it) },
+            )
+        },
         write = ledgerWriter,
         quotes = quotesProvider,
         rates = ratesProvider,
@@ -322,6 +331,11 @@ class AiEngine(
     }
 
     suspend fun testConnection(): String? = llm.ping(settingsStore.state.value)
+
+    /** 设置页删记忆走这里：工具删是模型自己决定的，这条是人点的 */
+    fun forgetMemory(id: String) {
+        memoryStore?.remove(id)
+    }
 
     /** 从接口自己的 /v1/models 里取可选模型：名字各家长得不一样，挑比猜准 */
     suspend fun listModels(): Pair<List<String>, String?> = llm.models(settingsStore.state.value)
@@ -670,6 +684,7 @@ class AiEngine(
             appendLine("- 你能记账、改账、删账，但**只有用户在这句话里明确要求时才动手**；没让他记就别记。")
             appendLine("- 记账用 add_entry：金额按元，日期不传就是今天。改和删要先 search_entries 拿到 [#短id]，再拿着它去改。")
             appendLine("- 删是不可逆的：用户说得含糊（「把那个删了」）就先问清楚是哪一笔，不要猜。")
+            appendLine("- 遇到长期有效的信息（口味、作息、固定开销、称呼），或者用户说「记住」，就用 remember 存下来；一次一条。")
             appendLine("- 动手之前一句话说清你要做什么，动完一句话说清做了什么、结果是什么。")
             appendLine()
             appendLine("## 这份账本")
@@ -678,6 +693,14 @@ class AiEngine(
                 "$month 概况：支出 ${Fmt.yuan(summary.expense)}，收入 ${Fmt.yuan(summary.income)}，" +
                     "结余 ${Fmt.yuan(summary.net)}。",
             )
+            // 记忆放在技能前面：它是「这个人是谁」的一部分，比「怎么干活」更该先看到
+            val memories = memoryStore?.state?.value.orEmpty()
+            if (memories.isNotEmpty()) {
+                appendLine()
+                appendLine("## 你记得的事（用户让你长期记住的，回答时自然用上，不要每次都复述）")
+                memories.takeLast(30).forEach { appendLine("- [${it.id}] ${it.text}") }
+                appendLine("用户说「别记这个了」时用 forget 删掉对应那条；说过时了也主动删，别留着以后记岔。")
+            }
             if (skills.isNotBlank()) {
                 appendLine()
                 appendLine("## 技能（对得上就先用 load_skill 取手册再动手）")
@@ -696,10 +719,14 @@ class AiEngine(
     private suspend fun collectTools(settings: AiSettings): List<AiTool> {
         val tools = mutableListOf<AiTool>()
         tools += LedgerTools.all(ctx)
-        if (settings.webSearch && settings.searchKey.isNotBlank()) {
+        // DeepSeek 那一路用主接口的 key，独立搜索服务的 key 可以不填
+        val searchReady = settings.searchProvider == WebTools.SEARCH_DEEPSEEK ||
+            settings.searchKey.isNotBlank()
+        if (settings.webSearch && searchReady) {
             tools += WebTools.all()
         }
         tools += loadSkillTool(settings.skills)
+        ctx.memory?.let { tools += MemoryTools.all(it) }
         tools += hub.tools(settings.mcpServers)
         return tools
     }

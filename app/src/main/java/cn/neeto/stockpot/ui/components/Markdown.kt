@@ -50,6 +50,8 @@ fun MarkdownText(
     // 大小两套字号，其余排版逻辑完全一样，不为了 AI 再复制一份解析
     val bodySize = if (large) 15.5.sp else 13.sp
     val bodyLine = if (large) 25.sp else 19.sp
+    // AI 的回答是正文，用最深那档墨；版本说明那种辅助文本才用 ink2，免得抢眼
+    val bodyInk = if (large) colors.ink else colors.ink2
     Column(modifier) {
         blocks.forEachIndexed { index, block ->
             if (index > 0) {
@@ -91,7 +93,7 @@ fun MarkdownText(
                             Text(
                                 text = inline(item, colors),
                                 fontSize = bodySize,
-                                color = colors.ink2,
+                                color = bodyInk,
                                 lineHeight = bodyLine,
                                 modifier = Modifier.weight(1f),
                             )
@@ -111,7 +113,7 @@ fun MarkdownText(
                             Text(
                                 text = inline(item, colors),
                                 fontSize = bodySize,
-                                color = colors.ink2,
+                                color = bodyInk,
                                 lineHeight = bodyLine,
                                 modifier = Modifier.weight(1f),
                             )
@@ -131,7 +133,7 @@ fun MarkdownText(
                     Text(
                         text = inline(block.text, colors),
                         fontSize = if (large) 14.5.sp else 13.sp,
-                        color = colors.ink3,
+                        color = if (large) colors.ink2 else colors.ink3,
                         lineHeight = if (large) 23.sp else 19.sp,
                         modifier = Modifier.weight(1f),
                     )
@@ -156,7 +158,7 @@ fun MarkdownText(
                 is MdBlock.Para -> Text(
                     text = inline(block.text, colors),
                     fontSize = bodySize,
-                    color = colors.ink2,
+                    color = bodyInk,
                     lineHeight = bodyLine,
                 )
 

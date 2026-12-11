@@ -185,8 +185,17 @@ sealed interface ToolResult {
 }
 
 /** 工具执行时能拿到的东西。工具不该自己去摸全局单例，账本从这儿递进来。 */
+/** 记忆的读写口子：工具只能通过它碰记忆，拿不到存储实现 */
+class AiMemoryAccess(
+    val list: () -> List<AiMemory>,
+    val add: (String) -> AiMemory?,
+    val remove: (String) -> Unit,
+)
+
 class ToolContext(
     val ledger: () -> cn.neeto.stockpot.core.model.Ledger,
+    /** 记忆；没接就是空实现，工具会自己说「现在记不了」 */
+    val memory: AiMemoryAccess? = null,
     /** 把改好的账本存回去。写工具用它，读工具永远不碰 */
     val write: ((cn.neeto.stockpot.core.model.Ledger) -> Unit)? = null,
     val quotes: () -> Map<String, cn.neeto.stockpot.core.model.Quote>,

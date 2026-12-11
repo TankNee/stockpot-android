@@ -15,8 +15,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -31,6 +33,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -70,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -79,6 +83,8 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -133,6 +139,8 @@ fun AiScreen(
     // 待发送的附件。发送之后清空；没发就离开这页也不该留着，所以不放 rememberSaveable
     var pending by remember { mutableStateOf<List<AiAttachment>>(emptyList()) }
     var attachSheet by remember { mutableStateOf(false) }
+    // 点开看大图的那张
+    var viewer by remember { mutableStateOf<AiAttachment?>(null) }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -158,6 +166,7 @@ fun AiScreen(
                     state = state,
                     showReasoning = settings.showReasoning,
                     onRetry = { vm.ai.retry() },
+                    onOpenImage = { viewer = it },
                 )
             }
         }
@@ -175,12 +184,53 @@ fun AiScreen(
                 AiFiles.delete(att.path)
                 pending = pending - att
             },
+            onPreview = { viewer = it },
             onSend = { text, files ->
                 vm.ai.send(text, files)
                 pending = emptyList()
             },
             onStop = { vm.ai.stop() },
         )
+    }
+
+    // 点图看大图：整屏黑底，点哪儿都关
+    val viewing = viewer
+    if (viewing != null) {
+        Dialog(
+            onDismissRequest = { viewer = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.96f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { viewer = null },
+                contentAlignment = Alignment.Center,
+            ) {
+                FullImage(att = viewing)
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(16.dp)
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .clickable { viewer = null },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = "关闭",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
     }
 
     if (attachSheet) {
@@ -233,6 +283,7 @@ private fun AiTranscript(
     state: AiState,
     showReasoning: Boolean,
     onRetry: () -> Unit,
+    onOpenImage: (AiAttachment) -> Unit,
 ) {
     val listState = rememberLazyListState()
     val last = state.messages.lastOrNull()
@@ -251,7 +302,7 @@ private fun AiTranscript(
     ) {
         items(state.messages, key = { it.id }) { message ->
             if (message.isUser) {
-                AiUserBubble(message)
+                AiUserBubble(message, onOpenImage)
             } else {
                 AiAssistantTurn(
                     message = message,
@@ -266,7 +317,7 @@ private fun AiTranscript(
 }
 
 @Composable
-private fun AiUserBubble(message: ChatMessage) {
+private fun AiUserBubble(message: ChatMessage, onOpenImage: (AiAttachment) -> Unit) {
     val colors = LocalPotColors.current
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -278,6 +329,7 @@ private fun AiUserBubble(message: ChatMessage) {
                 att = att,
                 modifier = Modifier
                     .clip(RoundedCornerShape(14.dp))
+                    .clickable { onOpenImage(att) }
                     .padding(bottom = 6.dp),
             )
         }
@@ -668,6 +720,7 @@ private fun AiComposer(
     attachments: List<AiAttachment> = emptyList(),
     onAttach: () -> Unit = {},
     onRemove: (AiAttachment) -> Unit = {},
+    onPreview: (AiAttachment) -> Unit = {},
     onSend: (String, List<AiAttachment>) -> Unit,
     onStop: () -> Unit,
 ) {
@@ -685,21 +738,23 @@ private fun AiComposer(
         onSend(text, attachments)
     }
 
-    // 输入栏要落在「键盘上沿」和「底栏上沿」这两条线里更高的那条上。
-    // 键盘够高时贴着键盘（8dp 缝）；键盘矮（或没弹）时至少要让开底栏那 76dp，
-    // 否则栏会从输入框底下露出半截来。底栏现在不退了，所以这里得自己算。
-    val liftTarget = if (imeDp <= 0.dp) 76.dp else maxOf(8.dp, 84.dp - imeDp)
+    // 输入栏底下要留多少，只看一个数：键盘高度和底栏高度里更大的那个。
+    // 不再自己算动画——键盘收起时 ime 是一路变小的，这个值跟着连续变小，
+    // 输入框就是一路落到底栏上方，不会先掉到最底再抬回来（那是两段动画抢出来的）
+    val navDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val barSpace = 76.dp + navDp
+    val liftTarget = maxOf(imeDp + 8.dp, barSpace)
     val lift by animateDpAsState(
         targetValue = liftTarget,
-        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        animationSpec = tween(120, easing = FastOutSlowInEasing),
         label = "composerLift",
     )
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            // 键盘和手势条取最大值，别叠两层；键盘在的时候底栏已经退场，只留一点点缝
-            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+            // 底部留白全交给 lift：它已经把键盘和底栏一起算过了，
+            // 这里再加一层 ime padding 就会变成双份，键盘一收一跳
             .padding(bottom = lift),
     ) {
         // 正在干活时那行小字：让人看见它此刻在干什么，而不是一个转圈
@@ -736,7 +791,11 @@ private fun AiComposer(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 attachments.forEach { att ->
-                    AttachmentChip(att = att, onRemove = { onRemove(att) })
+                    AttachmentChip(
+                        att = att,
+                        onPreview = { onPreview(att) },
+                        onRemove = { onRemove(att) },
+                    )
                 }
             }
         }
@@ -900,6 +959,33 @@ private fun SendButton(
 
 /* ------------------------------ 附件 ------------------------------ */
 
+/** 整屏那张：只按屏幕宽度铺，高度按原图比例，超出部分自己居中裁在屏幕里 */
+@Composable
+private fun FullImage(att: AiAttachment) {
+    val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, att.path) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                // 看大图也压到两千像素级就够了，原图直接解会吃掉几十兆
+                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 2 }
+                android.graphics.BitmapFactory.decodeFile(att.path, opts)?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    val image = bitmap
+    if (image != null) {
+        Image(
+            bitmap = image,
+            contentDescription = att.name,
+            contentScale = ContentScale.Fit,
+            // 给一个有界的框，Fit 才知道往哪儿缩；只给宽度的话它会按原比例算出
+            // 一个比屏幕还高的高度，再 Fit 回来就缩成一小块了
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+        )
+    }
+}
+
 /** 本地图片：解码放 IO 线程，别在主线程读文件 */
 @Composable
 private fun AttachmentImage(att: AiAttachment, modifier: Modifier = Modifier) {
@@ -943,7 +1029,11 @@ private fun AttachmentImage(att: AiAttachment, modifier: Modifier = Modifier) {
 
 /** 输入框上面那一排小卡：缩略图或文件名，右边一个叉 */
 @Composable
-private fun AttachmentChip(att: AiAttachment, onRemove: () -> Unit) {
+private fun AttachmentChip(
+    att: AiAttachment,
+    onPreview: () -> Unit,
+    onRemove: () -> Unit,
+) {
     val colors = LocalPotColors.current
     Row(
         modifier = Modifier
@@ -959,7 +1049,8 @@ private fun AttachmentChip(att: AiAttachment, onRemove: () -> Unit) {
                 modifier = Modifier
                     .padding(vertical = 4.dp)
                     .size(40.dp)
-                    .clip(RoundedCornerShape(9.dp)),
+                    .clip(RoundedCornerShape(9.dp))
+                    .clickable { onPreview() },
             )
         } else {
             Icon(
