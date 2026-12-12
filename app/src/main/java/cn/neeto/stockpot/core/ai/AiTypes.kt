@@ -198,8 +198,8 @@ class ToolContext(
     val memory: AiMemoryAccess? = null,
     /** 搜索模型试出来能用了：把名字记回设置，下次不用再试一遍 */
     val onSearchModelResolved: ((String) -> Unit)? = null,
-    /** 把改好的账本存回去。写工具用它，读工具永远不碰 */
-    val write: ((cn.neeto.stockpot.core.model.Ledger) -> Unit)? = null,
+    /** 把一处改动放进待确认箱。写工具只用它，永远不直接改账本 */
+    val stage: ((AiEdit) -> Unit)? = null,
     val quotes: () -> Map<String, cn.neeto.stockpot.core.model.Quote>,
     val rates: () -> cn.neeto.stockpot.core.model.Rates,
     /** 搜索服务配置，联网工具用得上 */

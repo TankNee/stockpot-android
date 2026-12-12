@@ -995,8 +995,15 @@ fun PotRoot(
 
                 // 撤销条与轻提示都浮在底部胶囊上方，不挤占列表。
                 // 进到二级页面时胶囊滑走，它们也跟着落下去，免得悬在半空。
+                // AI 页的输入框常驻在底栏上方，提示条还得再让开它一格，
+                // 否则「已应用 N 处」会正好压在输入框上，只看得见半行
+                val onAiPage = (if (overlay) lastTab else route) == TAB_AI
                 val noticeLift by animateDpAsState(
-                    targetValue = if (overlay) 0.dp else PotBarHeight + 20.dp,
+                    targetValue = when {
+                        overlay -> 0.dp
+                        onAiPage -> PotBarHeight + 76.dp
+                        else -> PotBarHeight + 20.dp
+                    },
                     animationSpec = tween(220, easing = FastOutSlowInEasing),
                     label = "noticeLift",
                 )

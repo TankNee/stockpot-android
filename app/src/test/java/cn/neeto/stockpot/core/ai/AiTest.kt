@@ -94,25 +94,64 @@ class AiTest {
     }
 
     @Test
-    fun `记一笔工具真的把账写进去了`() = runBlocking {
-        var written: Ledger? = null
+    fun `记一笔先进待确认箱，应用之后才落账`() = runBlocking {
+        val staged = mutableListOf<AiEdit>()
+        val real = ledger()
         val ctx = ToolContext(
-            ledger = { ledger() },
-            write = { written = it },
+            ledger = { real },
+            stage = { staged += it },
             quotes = { emptyMap() },
             rates = { Rates() },
             settings = { AiSettings() },
         )
-        val add = LedgerTools.writeTools().first { it.name == "add_entry" }
+        val add = WriteTools.all(ctx).first { it.name == "add_entry" }
         val result = add.run(
             args("""{"amount_yuan":38.5,"category":"餐饮","date":"2026-12-09","counterparty":"瑞幸"}"""),
             ctx,
         ) as ToolResult.Ok
-        assertTrue(result.text.contains("38.50"))
-        val next = written ?: error("没往账本里写东西")
+
+        // 工具只负责「准备」，不碰账本
+        assertEquals(1, staged.size)
+        assertTrue(result.text.contains("待确认"))
+        assertEquals(0, real.entries.count { it.date == "2026-12-09" })
+
+        val edit = staged.first()
+        assertEquals(AiEdits.ENTITY_ENTRY, edit.entity)
+        assertEquals(3_850L, AiEdits.amountCents(edit.fields["amount"]))
+
+        // 应用（用户点了确认）才真的多一笔
+        val next = AiEdits.apply(real, edit)
         assertEquals(1, next.entries.count { it.date == "2026-12-09" })
-        // 元进来、分存下：3850 分
         assertEquals(3_850L, next.entries.first { it.date == "2026-12-09" }.amount)
+    }
+
+    @Test
+    fun `改和删都按 id 落到那一笔上`() = runBlocking {
+        val staged = mutableListOf<AiEdit>()
+        val real = ledger()
+        val original = real.entries.size
+        val ctx = ToolContext(
+            ledger = { real },
+            stage = { staged += it },
+            quotes = { emptyMap() },
+            rates = { Rates() },
+            settings = { AiSettings() },
+        )
+        val tools = WriteTools.all(ctx)
+
+        tools.first { it.name == "update_entry" }
+            .run(args("""{"id":"e1","amount_yuan":50}"""), ctx)
+        tools.first { it.name == "delete_entry" }
+            .run(args("""{"id":"e2"}"""), ctx)
+
+        assertEquals(2, staged.size)
+        val afterUpdate = AiEdits.apply(real, staged[0])
+        assertEquals(5_000L, afterUpdate.entries.first { it.id == "e1" }.amount)
+
+        val afterDelete = AiEdits.apply(afterUpdate, staged[1])
+        assertTrue(afterDelete.entries.none { it.id == "e2" })
+        // 原账本一条没少
+        assertEquals(original, real.entries.size)
     }
 
     @Test

@@ -446,8 +446,3 @@ object WebTools {
 
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 }
-
-private fun JsonObject.str(key: String): String? {
-    val value = this[key] ?: return null
-    return value.jsonPrimitive.contentOrNull?.takeIf { it.isNotBlank() }
-}

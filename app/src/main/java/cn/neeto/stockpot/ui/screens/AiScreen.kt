@@ -55,6 +55,7 @@ import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Icon
@@ -129,6 +130,7 @@ fun AiScreen(
     val state by vm.ai.state.collectAsStateWithLifecycle()
     val settings by vm.aiPrefs.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val colors = LocalPotColors.current
 
     val configured = settings.baseUrl.isNotBlank() && settings.apiKey.isNotBlank()
     val density = LocalDensity.current
@@ -138,6 +140,8 @@ fun AiScreen(
     // 待发送的附件。发送之后清空；没发就离开这页也不该留着，所以不放 rememberSaveable
     var pending by remember { mutableStateOf<List<AiAttachment>>(emptyList()) }
     var attachSheet by remember { mutableStateOf(false) }
+    // 待确认改动：AI 改完账之后要人过一眼
+    var reviewOpen by remember { mutableStateOf(false) }
     // 点开看大图的那张
     var viewer by remember { mutableStateOf<AiAttachment?>(null) }
 
@@ -170,6 +174,43 @@ fun AiScreen(
             }
         }
 
+        // 有待确认的改动时，输入框上面压一条：不点开就一直在这儿，别让人以为已经改好了
+        AnimatedVisibility(
+            visible = state.pending.isNotEmpty(),
+            enter = fadeIn(tween(140)) + expandVertically(tween(160)),
+            exit = fadeOut(tween(90)) + shrinkVertically(tween(140)),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.brandTint)
+                    .clickable { reviewOpen = true }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Outlined.Edit,
+                    contentDescription = null,
+                    tint = colors.brandInk,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "AI 准备了 ${state.pending.size} 处改动，等你确认",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.brandInk,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "查看",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.brandInk,
+                )
+            }
+        }
+
         AiComposer(
             busy = state.busy,
             activity = state.activity,
@@ -187,6 +228,28 @@ fun AiScreen(
                 pending = emptyList()
             },
             onStop = { vm.ai.stop() },
+        )
+    }
+
+    // 确认页：把待确认的改动逐条摊开
+    if (reviewOpen) {
+        val ledger by vm.ledger.collectAsStateWithLifecycle()
+        AiReviewDialog(
+            ledger = ledger,
+            edits = state.pending,
+            onUpdate = { vm.ai.updatePending(it) },
+            onRemove = { vm.ai.removePending(it) },
+            onApply = {
+                val count = vm.ai.applyPending()
+                reviewOpen = false
+                onToast("已应用 $count 处改动")
+            },
+            onReject = {
+                vm.ai.rejectPending()
+                reviewOpen = false
+                onToast("已放弃，账本没动")
+            },
+            onDismiss = { reviewOpen = false },
         )
     }
 

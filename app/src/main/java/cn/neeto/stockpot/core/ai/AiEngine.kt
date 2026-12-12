@@ -78,6 +78,8 @@ data class AiState(
     val loaded: Boolean = false,
     /** 当前这一段对话的 id；还没发第一条消息时是 null */
     val currentId: String? = null,
+    /** AI 想改但还没确认的改动。用户点「应用」才真的写进账本 */
+    val pending: List<AiEdit> = emptyList(),
 ) {
     enum class Phase {
         IDLE,
@@ -113,6 +115,11 @@ class AiEngine(
     private val ledgerWriter: (Ledger) -> Unit = {},
     /** 记忆：跨对话留下来的一几句事实 */
     private val memoryStore: AiMemoryStore? = null,
+    /**
+     * 一次问答期间把进程按住（起前台服务）。应用退到后台时系统会把 cached 进程冻住，
+     * 正在读的那条流就停在那儿，回来时全超时——那才叫「一进后台对话就挂」。
+     */
+    private val keepRunning: (Boolean) -> Unit = {},
 ) {
 
     private val llm = LlmClient()
@@ -133,11 +140,18 @@ class AiEngine(
     /** 上一轮失败的原文。兜底用：弄清是「历史断了」还是「这次真的错了」 */
     private var lastFailure: String? = null
 
+    /**
+     * 待确认的改动。放这儿而不是放 state 里，是因为 state 是给界面看的快照，
+     * 这份是工具要读写的真身；界面通过 pushPending() 拿它。
+     */
+    private val pending = mutableListOf<AiEdit>()
+
     /** 这两样在会话里不持久化，重启后从界面消息重建 */
     private var wireHistory: MutableList<WireMessage> = mutableListOf()
 
     private val ctx = ToolContext(
-        ledger = ledgerProvider,
+        ledger = { pendingLedger() },
+        stage = { edit -> addPending(edit) },
         memory = memoryStore?.let { store ->
             AiMemoryAccess(
                 list = { store.state.value },
@@ -145,7 +159,6 @@ class AiEngine(
                 remove = { store.remove(it) },
             )
         },
-        write = ledgerWriter,
         onSearchModelResolved = { model ->
             // 试出来的那个名字存回去：用户下次进来看到的就是能用的，不用再猜
             if (settingsStore.state.value.searchModel != model) {
@@ -171,6 +184,13 @@ class AiEngine(
                     currentId = recent.id,
                     model = settingsStore.state.value.model,
                 )
+            }
+            // 待确认的改动是上一轮留下的：重启之后照样等用户点确认
+            val staged = withContext(Dispatchers.IO) { chatStore.loadPending() }
+            if (staged.isNotEmpty()) {
+                pending.clear()
+                pending += staged
+                pushPending()
             }
             _state.value = _state.value.copy(loaded = true)
         }
@@ -227,12 +247,14 @@ class AiEngine(
             images = images,
         )
 
+        keepRunning(true)
         job = scope.launch { runLoop(reply.id, settings) }
     }
 
     fun stop() {
         job?.cancel()
         job = null
+        keepRunning(false)
         val messages = _state.value.messages.map { msg ->
             if (msg.status == MsgStatus.STREAMING) {
                 msg.copy(
@@ -338,6 +360,60 @@ class AiEngine(
 
     suspend fun testConnection(): String? = llm.ping(settingsStore.state.value)
 
+    /* ------------------------------ 待确认改动 ------------------------------ */
+
+    /** 真实账本叠上所有待确认改动。工具读数据用它，确认页预览也用它 */
+    private fun pendingLedger(): Ledger =
+        pending.fold(ledgerProvider()) { ledger, edit -> AiEdits.apply(ledger, edit) }
+
+    private fun pushPending() {
+        val snapshot = pending.toList()
+        _state.value = _state.value.copy(pending = snapshot)
+        scope.launch(Dispatchers.IO) { chatStore.savePending(snapshot) }
+    }
+
+    private fun addPending(edit: AiEdit) {
+        pending += edit
+        pushPending()
+        // 待确认箱里的东西也算「过程」，落一次盘，切走再回来还在
+        persist()
+    }
+
+    /** 用户改了一处：字段换了，重新算一遍标题 */
+    fun updatePending(edit: AiEdit) {
+        val index = pending.indexOfFirst { it.id == edit.id }
+        if (index < 0) return
+        pending[index] = edit
+        pushPending()
+    }
+
+    fun removePending(id: String) {
+        pending.removeAll { it.id == id }
+        pushPending()
+    }
+
+    /** 全部放弃：账本一条没动过，这里只是把草稿扔掉 */
+    fun rejectPending() {
+        pending.clear()
+        pushPending()
+    }
+
+    /** 全部应用：按顺序叠到当前账本上，一次落盘 */
+    fun applyPending(): Int {
+        if (pending.isEmpty()) return 0
+        var ledger = ledgerProvider()
+        pending.forEach { edit -> ledger = AiEdits.apply(ledger, edit) }
+        ledgerWriter(ledger)
+        val count = pending.size
+        pending.clear()
+        pushPending()
+        persist()
+        return count
+    }
+
+    /** 还有几处没确认——界面上的「检查」条靠它决定显不显示 */
+    val pendingCount: Int get() = pending.size
+
     /** 设置页删记忆走这里：工具删是模型自己决定的，这条是人点的 */
     fun forgetMemory(id: String) {
         memoryStore?.remove(id)
@@ -401,6 +477,11 @@ class AiEngine(
                 _state.value = _state.value.copy(phase = AiState.Phase.THINKING, activity = "")
             }
         } catch (e: CancellationException) {
+            // 被打断（用户点了停止、或页面被回收）：把这一条收个尾，别让界面永远停在「正在查」
+            updateReply(replyId) { msg ->
+                if (msg.status == MsgStatus.STREAMING) msg.copy(status = MsgStatus.CANCELLED) else msg
+            }
+            _state.value = _state.value.copy(phase = AiState.Phase.IDLE, activity = "")
             throw e
         } catch (e: Exception) {
             updateReply(replyId) { msg ->
@@ -412,6 +493,7 @@ class AiEngine(
             _state.value = _state.value.copy(phase = AiState.Phase.IDLE, activity = "", error = e.message)
         } finally {
             persist()
+            keepRunning(false)
         }
     }
 
@@ -732,6 +814,7 @@ class AiEngine(
             tools += WebTools.all()
         }
         tools += loadSkillTool(settings.skills)
+        tools += WriteTools.all(ctx)
         ctx.memory?.let { tools += MemoryTools.all(it) }
         tools += hub.tools(settings.mcpServers)
         return tools

@@ -31,6 +31,9 @@ class AiChatStore(context: Context) {
     private val dir = File(context.filesDir, "ai")
     private val file = File(dir, "chats.json")
 
+    /** 待确认的改动单独存一份：重启之后它还该在那儿等用户点确认 */
+    private val pendingFile = File(dir, "pending.json")
+
     /** 上一版只有一个会话，存在 chat.json 里。第一次启动时把它收进列表，别让老对话凭空消失 */
     private val legacyFile = File(dir, "chat.json")
 
@@ -85,6 +88,21 @@ class AiChatStore(context: Context) {
         // 上次是写着写着被杀掉的：那条消息还挂着「正在出字」，读回来得收个尾，
         // 否则界面上光标会一直闪
         if (msg.status == MsgStatus.STREAMING) msg.copy(status = MsgStatus.CANCELLED) else msg
+
+    fun loadPending(): List<AiEdit> {
+        if (!pendingFile.exists()) return emptyList()
+        return runCatching {
+            json.decodeFromString(ListSerializer(AiEdit.serializer()), pendingFile.readText())
+        }.getOrDefault(emptyList())
+    }
+
+    fun savePending(edits: List<AiEdit>) {
+        runCatching {
+            if (!dir.exists()) dir.mkdirs()
+            if (edits.isEmpty()) pendingFile.delete()
+            else pendingFile.writeText(json.encodeToString(ListSerializer(AiEdit.serializer()), edits))
+        }
+    }
 
     companion object {
         /** 用第一条用户消息当标题：太长就截断，换行压成空格 */

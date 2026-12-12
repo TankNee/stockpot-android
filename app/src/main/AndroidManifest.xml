@@ -6,6 +6,10 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- 应用内更新：把下载好的 apk 交给系统安装器 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- AI 问答期间的前台服务：不退场、不被系统冻住，跑完就停 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:name=".PotApp"
@@ -24,6 +28,11 @@
             应用内更新：把自己下载的 apk 通过 FileProvider 交给系统安装器。
             exported=false + 只放出 updates/ 目录，别的应用拿不到这里的东西。
         -->
+        <service
+            android:name=".AiRunService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

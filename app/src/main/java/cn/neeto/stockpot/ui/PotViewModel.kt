@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import cn.neeto.stockpot.PotApp
+import cn.neeto.stockpot.AiRunService
 import cn.neeto.stockpot.core.ai.AiChatStore
 import cn.neeto.stockpot.core.ai.AiEngine
 import cn.neeto.stockpot.core.ai.AiSettings
@@ -573,6 +574,9 @@ class PotViewModel(app: Application) : AndroidViewModel(app) {
             // AI 改账走的是和界面同一条路：立刻落盘、立刻同步，撤销/云同步都照常
             ledgerWriter = { next -> store.update { next } },
             memoryStore = pot.aiMemory,
+            keepRunning = { on ->
+                if (on) AiRunService.start(getApplication()) else AiRunService.stop(getApplication())
+            },
         )
     }
 
