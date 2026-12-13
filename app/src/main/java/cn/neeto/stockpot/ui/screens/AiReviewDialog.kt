@@ -40,8 +40,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import cn.neeto.stockpot.core.ai.AiEdit
 import cn.neeto.stockpot.core.ai.AiEdits
 import cn.neeto.stockpot.core.model.Ledger
@@ -58,7 +56,7 @@ import cn.neeto.stockpot.ui.theme.LocalPotColors
  * 可以逐条改、逐条丢，点「应用」才真的写进账本。
  */
 @Composable
-fun AiReviewDialog(
+fun AiReviewOverlay(
     ledger: Ledger,
     edits: List<AiEdit>,
     onUpdate: (AiEdit) -> Unit,
@@ -71,20 +69,14 @@ fun AiReviewDialog(
     var editing by remember { mutableStateOf<AiEdit?>(null) }
     val noRipple = remember { MutableInteractionSource() }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            // 铺到状态栏后面去：不然顶上那条会是半透明的灰，像没画完
-            decorFitsSystemWindows = false,
-        ),
+    // 不用 Dialog：Dialog 的窗口画不到状态栏后面，顶上会留一条灰带。
+    // 直接在当前这棵树上压一层，状态栏、手势条都能自己接管
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(colors.canvas)
+            .statusBarsPadding(),
     ) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .background(colors.canvas)
-                .statusBarsPadding(),
-        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -165,7 +157,6 @@ fun AiReviewDialog(
                     )
                 }
             }
-        }
     }
 
     val target = editing

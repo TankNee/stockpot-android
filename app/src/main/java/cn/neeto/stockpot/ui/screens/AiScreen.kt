@@ -127,6 +127,7 @@ import kotlinx.coroutines.withContext
 fun AiScreen(
     vm: PotViewModel,
     onToast: (String) -> Unit = {},
+    onOpenReview: () -> Unit = {},
 ) {
     val state by vm.ai.state.collectAsStateWithLifecycle()
     val settings by vm.aiPrefs.collectAsStateWithLifecycle()
@@ -141,8 +142,7 @@ fun AiScreen(
     // 待发送的附件。发送之后清空；没发就离开这页也不该留着，所以不放 rememberSaveable
     var pending by remember { mutableStateOf<List<AiAttachment>>(emptyList()) }
     var attachSheet by remember { mutableStateOf(false) }
-    // 待确认改动：AI 改完账之后要人过一眼
-    var reviewOpen by remember { mutableStateOf(false) }
+
     // 点开看大图的那张
     var viewer by remember { mutableStateOf<AiAttachment?>(null) }
 
@@ -188,7 +188,7 @@ fun AiScreen(
                     .padding(horizontal = 16.dp, vertical = 6.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(colors.brandTint)
-                    .clickable { reviewOpen = true }
+                    .clickable { onOpenReview() }
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -230,28 +230,6 @@ fun AiScreen(
                 pending = emptyList()
             },
             onStop = { vm.ai.stop() },
-        )
-    }
-
-    // 确认页：把待确认的改动逐条摊开
-    if (reviewOpen) {
-        val ledger by vm.ledger.collectAsStateWithLifecycle()
-        AiReviewDialog(
-            ledger = ledger,
-            edits = state.pending,
-            onUpdate = { vm.ai.updatePending(it) },
-            onRemove = { vm.ai.removePending(it) },
-            onApply = {
-                val count = vm.ai.applyPending()
-                reviewOpen = false
-                onToast("已应用 $count 处改动")
-            },
-            onReject = {
-                vm.ai.rejectPending()
-                reviewOpen = false
-                onToast("已放弃，账本没动")
-            },
-            onDismiss = { reviewOpen = false },
         )
     }
 

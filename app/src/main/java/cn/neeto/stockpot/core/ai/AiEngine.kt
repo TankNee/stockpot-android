@@ -373,6 +373,14 @@ class AiEngine(
     }
 
     private fun addPending(edit: AiEdit) {
+        // 一模一样的一处已经在箱子里了就别再加一遍：模型有时会把同一条说两遍
+        val duplicate = pending.firstOrNull {
+            it.action == edit.action &&
+                it.entity == edit.entity &&
+                it.targetId == edit.targetId &&
+                it.fields == edit.fields
+        }
+        if (duplicate != null) return
         pending += edit
         pushPending()
         // 待确认箱里的东西也算「过程」，落一次盘，切走再回来还在

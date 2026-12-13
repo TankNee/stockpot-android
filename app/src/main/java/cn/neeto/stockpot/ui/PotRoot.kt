@@ -125,6 +125,7 @@ import cn.neeto.stockpot.ui.components.RowAnchors
 import cn.neeto.stockpot.ui.components.rowAnchor
 import cn.neeto.stockpot.ui.components.rememberHaptics
 import cn.neeto.stockpot.ui.screens.AccountScreen
+import cn.neeto.stockpot.ui.screens.AiReviewOverlay
 import cn.neeto.stockpot.ui.screens.AiScreen
 import cn.neeto.stockpot.ui.screens.AiSettingsScreen
 import cn.neeto.stockpot.ui.screens.AssetsScreen
@@ -318,6 +319,8 @@ fun PotRoot(
     var toast by remember { mutableStateOf<String?>(null) }
     // AI 的历史对话抽屉：按钮在顶栏左上角，内容由 AiScreen 自己画
     var aiHistoryOpen by remember { mutableStateOf(false) }
+    // AI 改完账的确认页：压在整页之上，连状态栏一起接管
+    var aiReviewOpen by remember { mutableStateOf(false) }
     // 长按某一行流水之后等确认的那一条
     var pendingDelete by remember { mutableStateOf<Entry?>(null) }
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
@@ -464,8 +467,10 @@ fun PotRoot(
 
     // 叠加页之间也有层级：项目详情返回项目列表，项目列表返回原 tab；
     // 退回 tab 之后继续按返回，就按访问轨迹一层层往回走。
-    BackHandler(enabled = aiHistoryOpen || overlay || trail.size > 1) {
-        if (aiHistoryOpen) {
+    BackHandler(enabled = aiReviewOpen || aiHistoryOpen || overlay || trail.size > 1) {
+        if (aiReviewOpen) {
+            aiReviewOpen = false
+        } else if (aiHistoryOpen) {
             aiHistoryOpen = false
         } else if (overlay) {
             popOverlay()
@@ -709,6 +714,7 @@ fun PotRoot(
                                     current == "ai" -> AiScreen(
                                         vm = vm,
                                         onToast = { toast = it },
+                                        onOpenReview = { aiReviewOpen = true },
                                     )
 
                                     current == ROUTE_AI_SETTINGS -> AiSettingsScreen(
@@ -1191,6 +1197,28 @@ fun PotRoot(
             // 只在 AI 页会被打开，但仍然放在根布局这一层——放在页面里的话，
             // 它只能盖到内容区，顶栏和底栏会露在外面，看着像个半成品
             val conversations by vm.ai.conversations.collectAsStateWithLifecycle()
+            val aiLedger by vm.ledger.collectAsStateWithLifecycle()
+            val aiPending = vm.ai.state.collectAsStateWithLifecycle().value.pending
+            if (aiReviewOpen) {
+                AiReviewOverlay(
+                    ledger = aiLedger,
+                    edits = aiPending,
+                    onUpdate = { vm.ai.updatePending(it) },
+                    onRemove = { vm.ai.removePending(it) },
+                    onApply = {
+                        val count = vm.ai.applyPending()
+                        aiReviewOpen = false
+                        toast = "已应用 $count 处改动"
+                    },
+                    onReject = {
+                        vm.ai.rejectPending()
+                        aiReviewOpen = false
+                        toast = "已放弃，账本没动"
+                    },
+                    onDismiss = { aiReviewOpen = false },
+                )
+            }
+
             AiHistoryDrawer(
                 open = aiHistoryOpen,
                 conversations = conversations,
