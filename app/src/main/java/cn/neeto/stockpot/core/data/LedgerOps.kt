@@ -730,7 +730,14 @@ object LedgerOps {
 
     /* ------------------------------ 项目 ------------------------------ */
 
-    fun addProject(projects: List<Project>, name: String, note: String, start: String, end: String): Pair<List<Project>, String> {
+    fun addProject(
+        projects: List<Project>,
+        name: String,
+        note: String,
+        start: String,
+        end: String,
+        icon: String = "",
+    ): Pair<List<Project>, String> {
         val clean = name.trim()
         if (clean.isEmpty()) return projects to ""
         val project = Project(
@@ -740,6 +747,7 @@ object LedgerOps {
             startDate = start,
             endDate = end,
             createdAt = Fmt.stamp(),
+            icon = icon,
         )
         return (projects + project) to project.id
     }

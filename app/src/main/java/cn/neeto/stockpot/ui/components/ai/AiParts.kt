@@ -73,6 +73,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.neeto.stockpot.core.ai.Block
 import cn.neeto.stockpot.core.ai.ToolState
+import cn.neeto.stockpot.ui.components.Haptic
+import cn.neeto.stockpot.ui.components.rememberHaptics
 import cn.neeto.stockpot.ui.theme.LocalPotColors
 import kotlinx.coroutines.delay
 
@@ -103,6 +105,7 @@ fun AiProcessBar(
     // 按下时把字色压深一点就够了，反馈还在，但没有那层"阴影"
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val haptics = rememberHaptics()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -110,7 +113,10 @@ fun AiProcessBar(
             .clickable(
                 interactionSource = interaction,
                 indication = null,
-            ) { onToggle() }
+            ) {
+                haptics(Haptic.Tap)
+                onToggle()
+            }
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -252,6 +258,7 @@ fun AiToolCard(block: Block.Tool) {
     // 而这张卡本身没有投影。按下时只把底色压深半档，轻但够用
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val haptics = rememberHaptics()
     val cardColor by animateColorAsState(
         targetValue = if (pressed) colors.panel else colors.panel2,
         animationSpec = tween(120),
@@ -266,7 +273,10 @@ fun AiToolCard(block: Block.Tool) {
             .clickable(
                 interactionSource = interaction,
                 indication = null,
-            ) { open = !open }
+            ) {
+                haptics(Haptic.Tap)
+                open = !open
+            }
             .animateContentSize(spring(dampingRatio = 0.9f, stiffness = 420f)),
     ) {
         Row(

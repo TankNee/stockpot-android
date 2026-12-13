@@ -2,6 +2,7 @@ package cn.neeto.stockpot.core.ai
 
 import cn.neeto.stockpot.core.data.Fmt
 import cn.neeto.stockpot.core.data.LedgerOps
+import cn.neeto.stockpot.ui.components.DEFAULT_PROJECT_ICON
 import cn.neeto.stockpot.core.model.Entry
 import cn.neeto.stockpot.core.model.Kind
 import cn.neeto.stockpot.core.model.Ledger
@@ -562,6 +563,10 @@ object WriteTools {
             putJsonObject("note") { put("type", "string"); put("description", "备注") }
             putJsonObject("start") { put("type", "string"); put("description", "开始日期 YYYY-MM-DD") }
             putJsonObject("end") { put("type", "string"); put("description", "结束日期 YYYY-MM-DD") }
+            putJsonObject("icon") {
+                put("type", "string")
+                put("description", "图标 key（可选）：folder 文件夹 / travel 旅行 / home 家 / work 工作 / move 搬迁 / gift 礼物 / school 学习 / fun 玩乐 / dots 其他")
+            }
         },
         required = listOf("name"),
         kind = ToolKind.LOCAL,
@@ -578,6 +583,7 @@ object WriteTools {
                     "note" to args.str("note").orEmpty(),
                     "start" to args.str("start").orEmpty(),
                     "end" to args.str("end").orEmpty(),
+                    "icon" to (args.str("icon") ?: DEFAULT_PROJECT_ICON),
                 ),
             )
         },
@@ -593,6 +599,10 @@ object WriteTools {
             putJsonObject("note") { put("type", "string"); put("description", "新备注") }
             putJsonObject("start") { put("type", "string"); put("description", "新开始日期") }
             putJsonObject("end") { put("type", "string"); put("description", "新结束日期") }
+            putJsonObject("icon") {
+                put("type", "string")
+                put("description", "新图标 key：folder / travel / home / work / move / gift / school / fun / dots")
+            }
         },
         required = listOf("id"),
         kind = ToolKind.LOCAL,
@@ -610,6 +620,7 @@ object WriteTools {
                     "note" to (args.str("note") ?: project.note),
                     "start" to (args.str("start") ?: project.startDate),
                     "end" to (args.str("end") ?: project.endDate),
+                    "icon" to (args.str("icon") ?: project.icon),
                 ),
             )
         },

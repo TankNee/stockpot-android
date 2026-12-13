@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -23,12 +24,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Deselect
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.PlaylistAdd
+import androidx.compose.material.icons.outlined.PlaylistRemove
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -59,26 +64,25 @@ import cn.neeto.stockpot.core.model.Entry
 import cn.neeto.stockpot.core.model.Kind
 import cn.neeto.stockpot.core.model.Ledger
 import cn.neeto.stockpot.core.model.Project
-import androidx.compose.material.icons.outlined.PlaylistAdd
-import androidx.compose.material.icons.outlined.PlaylistRemove
-import androidx.compose.material.icons.outlined.SelectAll
-import androidx.compose.material.icons.outlined.Deselect
-import cn.neeto.stockpot.ui.components.PotPillButton
-import cn.neeto.stockpot.ui.components.PillTone
 import cn.neeto.stockpot.ui.components.CategoryAvatar
+import cn.neeto.stockpot.ui.components.CategoryGlyph
+import cn.neeto.stockpot.ui.components.CategoryIconGrid
+import cn.neeto.stockpot.ui.components.DEFAULT_PROJECT_ICON
 import cn.neeto.stockpot.ui.components.EmptyState
 import cn.neeto.stockpot.ui.components.EntryRow
-import cn.neeto.stockpot.ui.components.Hairline
 import cn.neeto.stockpot.ui.components.GhostButton
-import cn.neeto.stockpot.ui.components.PrimaryButton
+import cn.neeto.stockpot.ui.components.Hairline
+import cn.neeto.stockpot.ui.components.PillTone
 import cn.neeto.stockpot.ui.components.PotCard
+import cn.neeto.stockpot.ui.components.PotConfirmSheet
+import cn.neeto.stockpot.ui.components.PotPillButton
+import cn.neeto.stockpot.ui.components.PotSheet
+import cn.neeto.stockpot.ui.components.PrimaryButton
 import cn.neeto.stockpot.ui.components.SectionTitle
+import cn.neeto.stockpot.ui.components.SheetActions
 import cn.neeto.stockpot.ui.components.SheetGrabber
 import cn.neeto.stockpot.ui.components.SheetHeader
 import cn.neeto.stockpot.ui.components.overlayBottomPadding
-import cn.neeto.stockpot.ui.components.PotConfirmSheet
-import cn.neeto.stockpot.ui.components.PotSheet
-import cn.neeto.stockpot.ui.components.SheetActions
 import cn.neeto.stockpot.ui.theme.LocalPotColors
 import cn.neeto.stockpot.ui.theme.MoneyStyle
 import cn.neeto.stockpot.ui.theme.PotCardShape
@@ -92,7 +96,7 @@ fun ProjectsScreen(
     ledger: Ledger,
     onBack: () -> Unit,
     onOpenProject: (String) -> Unit,
-    onCreate: (name: String, note: String, start: String, end: String) -> Unit,
+    onCreate: (name: String, note: String, start: String, end: String, icon: String) -> Unit,
 ) {
     val colors = LocalPotColors.current
     var showEditor by remember { mutableStateOf(false) }
@@ -155,7 +159,11 @@ fun ProjectsScreen(
                                 .background(colors.brandTint),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text("📁", fontSize = 17.sp)
+                            CategoryGlyph(
+                                key = project.icon.ifBlank { DEFAULT_PROJECT_ICON },
+                                size = 18.dp,
+                                tint = colors.brandInk,
+                            )
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
@@ -204,8 +212,8 @@ fun ProjectsScreen(
         ProjectEditorDialog(
             project = null,
             onDismiss = { showEditor = false },
-            onSave = { name, note, start, end ->
-                onCreate(name, note, start, end)
+            onSave = { name, note, start, end, icon ->
+                onCreate(name, note, start, end, icon)
                 showEditor = false
             },
         )
@@ -259,6 +267,20 @@ fun ProjectDetailScreen(
             IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
                 Icon(Icons.Outlined.ArrowBack, contentDescription = "返回", tint = colors.ink2, modifier = Modifier.size(19.dp))
             }
+            Box(
+                Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(colors.brandTint),
+                contentAlignment = Alignment.Center,
+            ) {
+                CategoryGlyph(
+                    key = project.icon.ifBlank { DEFAULT_PROJECT_ICON },
+                    size = 16.dp,
+                    tint = colors.brandInk,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
             Text(
                 project.name,
                 style = MaterialTheme.typography.titleLarge,
@@ -405,8 +427,16 @@ fun ProjectDetailScreen(
         ProjectEditorDialog(
             project = project,
             onDismiss = { showEditor = false },
-            onSave = { name, note, start, end ->
-                onUpdate(project.copy(name = name, note = note, startDate = start, endDate = end))
+            onSave = { name, note, start, end, icon ->
+                onUpdate(
+                    project.copy(
+                        name = name,
+                        note = note,
+                        startDate = start,
+                        endDate = end,
+                        icon = icon,
+                    ),
+                )
                 showEditor = false
             },
         )
@@ -444,10 +474,12 @@ fun ProjectDetailScreen(
 fun ProjectEditorDialog(
     project: Project?,
     onDismiss: () -> Unit,
-    onSave: (name: String, note: String, start: String, end: String) -> Unit,
+    onSave: (name: String, note: String, start: String, end: String, icon: String) -> Unit,
 ) {
     val colors = LocalPotColors.current
     var name by remember { mutableStateOf(project?.name ?: "") }
+    var icon by remember { mutableStateOf(project?.icon ?: DEFAULT_PROJECT_ICON) }
+    var pickingIcon by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf(project?.note ?: "") }
     var start by remember { mutableStateOf(project?.startDate ?: "") }
     var end by remember { mutableStateOf(project?.endDate ?: "") }
@@ -461,7 +493,34 @@ fun ProjectEditorDialog(
         )
         Spacer(Modifier.height(12.dp))
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                DialogField("名称", name, "比如 杭州出差") { name = it }
+                // 图标和名称并排：一眼看出这个项目长什么样，也顺手能换
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(colors.brandTint)
+                            .clickable { pickingIcon = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CategoryGlyph(
+                            key = icon.ifBlank { DEFAULT_PROJECT_ICON },
+                            size = 22.dp,
+                            tint = colors.brandInk,
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        DialogField("名称", name, "比如 杭州出差") { name = it }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "点左边的图标可以换一个",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.ink3,
+                    modifier = Modifier.clickable { pickingIcon = true },
+                )
                 Spacer(Modifier.height(10.dp))
                 DialogField("备注", note, "可留空") { note = it }
                 Spacer(Modifier.height(10.dp))
@@ -480,9 +539,29 @@ fun ProjectEditorDialog(
             confirmText = "保存",
             enabled = name.isNotBlank(),
             danger = false,
-            onConfirm = { onSave(name.trim(), note.trim(), start, end) },
+            onConfirm = { onSave(name.trim(), note.trim(), start, end, icon) },
             onCancel = onDismiss,
         )
+    }
+
+    if (pickingIcon) {
+        PotSheet(onDismiss = { pickingIcon = false }) {
+            Text("选个图标", style = MaterialTheme.typography.titleLarge, color = colors.ink)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "和分类用的是同一套图标，看着统一。",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.ink3,
+            )
+            Spacer(Modifier.height(10.dp))
+            Column(Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                CategoryIconGrid(selected = icon, onSelect = {
+                    icon = it
+                    pickingIcon = false
+                })
+            }
+            Spacer(Modifier.height(10.dp))
+        }
     }
 
     val target = picking

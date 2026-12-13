@@ -47,7 +47,9 @@ import cn.neeto.stockpot.core.ai.AiEdit
 import cn.neeto.stockpot.core.ai.AiEdits
 import cn.neeto.stockpot.core.model.Kind
 import cn.neeto.stockpot.core.model.Ledger
+import cn.neeto.stockpot.ui.components.Haptic
 import cn.neeto.stockpot.ui.components.PotPillButton
+import cn.neeto.stockpot.ui.components.rememberHaptics
 import cn.neeto.stockpot.ui.components.PotSheet
 import cn.neeto.stockpot.ui.components.SheetField
 import cn.neeto.stockpot.ui.theme.LocalPotColors
@@ -74,6 +76,7 @@ fun AiReviewOverlay(
     val colors = LocalPotColors.current
     var editing by remember { mutableStateOf<AiEdit?>(null) }
     val noRipple = remember { MutableInteractionSource() }
+    val haptics = rememberHaptics()
 
     // 不用 Dialog：Dialog 的窗口画不到状态栏后面，顶上会留一条灰带。
     // 直接在当前这棵树上压一层，状态栏、手势条都能自己接管
@@ -102,7 +105,10 @@ fun AiReviewOverlay(
                     Modifier
                         .size(34.dp)
                         .clip(CircleShape)
-                        .clickable(interactionSource = noRipple, indication = null) { onDismiss() },
+                        .clickable(interactionSource = noRipple, indication = null) {
+                            haptics(Haptic.Tap)
+                            onDismiss()
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -158,7 +164,11 @@ fun AiReviewOverlay(
                     PotPillButton(
                         text = if (edits.isEmpty()) "关闭" else "应用 ${edits.size} 处",
                         icon = Icons.Outlined.Edit,
-                        onClick = { if (edits.isEmpty()) onDismiss() else onApply() },
+                        onClick = {
+                            // 应用是「落定」的动作，给一下沉的
+                            haptics(Haptic.Confirm)
+                            if (edits.isEmpty()) onDismiss() else onApply()
+                        },
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -188,6 +198,7 @@ private fun EditCard(
     onRemove: () -> Unit,
 ) {
     val colors = LocalPotColors.current
+    val haptics = rememberHaptics()
     val before = remember(ledger, edit) { AiEdits.before(ledger, edit) }
     val after = remember(ledger, edit) { AiEdits.after(ledger, edit) }
     val danger = edit.isDelete
@@ -250,7 +261,10 @@ private fun EditCard(
                     color = colors.brandInk,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable { onEdit() }
+                        .clickable {
+                            haptics(Haptic.Tap)
+                            onEdit()
+                        }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 )
             }
@@ -260,7 +274,10 @@ private fun EditCard(
                 color = colors.ink3,
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
-                    .clickable { onRemove() }
+                    .clickable {
+                        haptics(Haptic.Tap)
+                        onRemove()
+                    }
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             )
         }

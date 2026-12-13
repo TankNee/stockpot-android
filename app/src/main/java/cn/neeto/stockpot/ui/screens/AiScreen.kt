@@ -115,7 +115,9 @@ import cn.neeto.stockpot.core.ai.ChatMessage
 import cn.neeto.stockpot.core.ai.Conversation
 import cn.neeto.stockpot.core.ai.MsgStatus
 import cn.neeto.stockpot.ui.PotViewModel
+import cn.neeto.stockpot.ui.components.Haptic
 import cn.neeto.stockpot.ui.components.MarkdownText
+import cn.neeto.stockpot.ui.components.rememberHaptics
 import cn.neeto.stockpot.ui.components.PotCard
 import cn.neeto.stockpot.ui.components.PotSheet
 import cn.neeto.stockpot.ui.components.ai.AiProcessBar
@@ -153,11 +155,36 @@ fun AiScreen(
     val settings by vm.aiPrefs.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val colors = LocalPotColors.current
+    val haptics = rememberHaptics()
 
     val configured = settings.baseUrl.isNotBlank() && settings.apiKey.isNotBlank()
     val density = LocalDensity.current
     // 键盘弹起来的时候底栏会自动让位（见 PotRoot），输入框也就跟着落到键盘上沿
     val imeDp = with(density) { WindowInsets.ime.getBottom(this).toDp() }
+
+    // 回答跑完震一下：人可能正把手机放在桌上等结果，盯着屏幕等和抬头看结果完全两种体验。
+    // 只对「这一轮新生成的回答」震——翻历史、切会话时不该响
+    val lastReply = state.messages.lastOrNull { !it.isUser }
+    var announcedReply by remember { mutableStateOf("") }
+    var watchedConversation by remember { mutableStateOf(state.currentId) }
+    LaunchedEffect(state.currentId) {
+        if (state.currentId != watchedConversation) {
+            watchedConversation = state.currentId
+            announcedReply = state.messages.lastOrNull { !it.isUser }?.id.orEmpty()
+        }
+    }
+    LaunchedEffect(lastReply?.id, lastReply?.status) {
+        val reply = lastReply ?: return@LaunchedEffect
+        if (announcedReply.isEmpty()) {
+            // 刚进这一页时最后一条已经是完成态，不算「刚刚跑完」
+            announcedReply = reply.id
+            return@LaunchedEffect
+        }
+        if (reply.status == MsgStatus.DONE && reply.id != announcedReply) {
+            announcedReply = reply.id
+            haptics(Haptic.Confirm)
+        }
+    }
 
     // 待发送的附件。发送之后清空；没发就离开这页也不该留着，所以不放 rememberSaveable
     var pending by remember { mutableStateOf<List<AiAttachment>>(emptyList()) }
@@ -209,7 +236,10 @@ fun AiScreen(
                     .padding(horizontal = 16.dp, vertical = 6.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(colors.brandTint)
-                    .clickable { onOpenReview() }
+                    .clickable {
+                        haptics(Haptic.Tap)
+                        onOpenReview()
+                    }
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -382,6 +412,7 @@ private fun AiTranscript(
 @Composable
 private fun AiUserBubble(message: ChatMessage, onOpenImage: (AiAttachment) -> Unit) {
     val colors = LocalPotColors.current
+    val haptics = rememberHaptics()
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.End,
@@ -392,7 +423,10 @@ private fun AiUserBubble(message: ChatMessage, onOpenImage: (AiAttachment) -> Un
                 att = att,
                 modifier = Modifier
                     .clip(RoundedCornerShape(14.dp))
-                    .clickable { onOpenImage(att) }
+                    .clickable {
+                        haptics(Haptic.Tap)
+                        onOpenImage(att)
+                    }
                     .padding(bottom = 6.dp),
             )
         }
@@ -705,6 +739,7 @@ private val aiSuggestions = listOf(
 @Composable
 private fun AiWelcome(model: String, onOpen: (AiSuggestion) -> Unit) {
     val colors = LocalPotColors.current
+    val haptics = rememberHaptics()
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
 
@@ -726,7 +761,10 @@ private fun AiWelcome(model: String, onOpen: (AiSuggestion) -> Unit) {
                         label = item.label,
                         prompt = item.prompt,
                         primary = index == 0,
-                        onClick = { onOpen(item) },
+                        onClick = {
+                            haptics(Haptic.Tap)
+                            onOpen(item)
+                        },
                     )
                     if (index != aiSuggestions.lastIndex) Spacer(Modifier.height(8.dp))
                 }
@@ -1059,12 +1097,16 @@ private fun ComposerRoundButton(
     onClick: () -> Unit,
 ) {
     val colors = LocalPotColors.current
+    val haptics = rememberHaptics()
     Box(
         Modifier
             .size(ComposerButton)
             .clip(CircleShape)
             .background(colors.panel2)
-            .clickable(enabled = enabled) { onClick() },
+            .clickable(enabled = enabled) {
+                if (enabled) haptics(Haptic.Tap)
+                onClick()
+            },
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -1085,6 +1127,7 @@ private fun SendButton(
     onStop: () -> Unit,
 ) {
     val colors = LocalPotColors.current
+    val haptics = rememberHaptics()
     val active = busy || armed
     val background by animateColorAsState(
         targetValue = when {
@@ -1100,7 +1143,10 @@ private fun SendButton(
             .size(36.dp)
             .clip(CircleShape)
             .background(background)
-            .clickable(enabled = active) { if (busy) onStop() else onSend() },
+            .clickable(enabled = active) {
+                if (active) haptics(Haptic.Tap)
+                if (busy) onStop() else onSend()
+            },
         contentAlignment = Alignment.Center,
     ) {
         if (busy) {

@@ -45,6 +45,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.neeto.stockpot.core.ai.Conversation
+import cn.neeto.stockpot.ui.components.Haptic
+import cn.neeto.stockpot.ui.components.rememberHaptics
 import cn.neeto.stockpot.ui.theme.LocalPotColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -72,6 +74,7 @@ fun AiHistoryDrawer(
     onNew: () -> Unit,
 ) {
     val colors = LocalPotColors.current
+    val haptics = rememberHaptics()
     val progress by animateFloatAsState(
         targetValue = if (open) 1f else 0f,
         animationSpec = tween(230, easing = FastOutSlowInEasing),
@@ -136,7 +139,10 @@ fun AiHistoryDrawer(
                     .padding(horizontal = 16.dp, vertical = 6.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(colors.brandTint)
-                    .clickable(interactionSource = noRipple, indication = null) { onNew() }
+                    .clickable(interactionSource = noRipple, indication = null) {
+                        haptics(Haptic.Tap)
+                        onNew()
+                    }
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -176,7 +182,10 @@ fun AiHistoryDrawer(
                                 if (active) Modifier.background(colors.brandTint)
                                 else Modifier,
                             )
-                            .clickable(interactionSource = noRipple, indication = null) { onOpen(conv.id) }
+                            .clickable(interactionSource = noRipple, indication = null) {
+                                haptics(Haptic.Tap)
+                                onOpen(conv.id)
+                            }
                             .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -199,7 +208,10 @@ fun AiHistoryDrawer(
                             Modifier
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .clickable(interactionSource = noRipple, indication = null) { onDelete(conv.id) },
+                                .clickable(interactionSource = noRipple, indication = null) {
+                                    haptics(Haptic.Confirm)
+                                    onDelete(conv.id)
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(

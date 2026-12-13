@@ -134,6 +134,8 @@ data class Project(
     val endDate: String = "",
     val archived: Boolean = false,
     val createdAt: String = "",
+    /** 图标 key，和分类共用一套；空就是默认的文件夹 */
+    val icon: String = "",
 )
 
 /**

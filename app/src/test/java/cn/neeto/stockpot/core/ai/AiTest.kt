@@ -243,6 +243,24 @@ class AiTest {
     }
 
     @Test
+    fun `项目图标跟着待确认改动一起落账`() = runBlocking {
+        val data = projectLedger()
+        val edit = AiEdit(
+            id = "edit_icon",
+            action = AiEdit.ACTION_UPDATE,
+            entity = AiEdits.ENTITY_PROJECT,
+            title = "改项目",
+            targetId = "pj1",
+            fields = mapOf("name" to "云南旅行", "icon" to "travel"),
+        )
+        val next = AiEdits.apply(data, edit)
+        assertEquals("travel", next.projects.first { it.id == "pj1" }.icon)
+        // 只改图标不该动别的字段
+        assertEquals("云南旅行", next.projects.first { it.id == "pj1" }.name)
+        assertEquals("2026-12-01", next.projects.first { it.id == "pj1" }.startDate)
+    }
+
+    @Test
     fun `退款配对先按账本规则验，配不上就别放进箱子`() = runBlocking {
         val base = ledger()
         val data = base.copy(

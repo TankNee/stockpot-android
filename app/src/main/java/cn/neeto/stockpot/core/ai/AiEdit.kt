@@ -86,6 +86,7 @@ object AiEdits {
             FieldSpec("note", "备注", ""),
             FieldSpec("start", "开始", "2026-12-01"),
             FieldSpec("end", "结束", "2027-03-01"),
+            FieldSpec("icon", "图标", "folder / travel / home / work …"),
         )
 
         ENTITY_CATEGORY -> listOf(
@@ -312,6 +313,7 @@ object AiEdits {
                 edit.fields["note"].orEmpty(),
                 edit.fields["start"].orEmpty(),
                 edit.fields["end"].orEmpty(),
+                edit.fields["icon"].orEmpty(),
             )
             ledger.copy(projects = projects).let { if (id.isEmpty()) it else it }
         }
@@ -326,6 +328,7 @@ object AiEdits {
                         note = edit.fields["note"] ?: old.note,
                         startDate = edit.fields["start"] ?: old.startDate,
                         endDate = edit.fields["end"] ?: old.endDate,
+                        icon = edit.fields["icon"] ?: old.icon,
                     ),
                 ),
             )
@@ -338,12 +341,14 @@ object AiEdits {
             note = edit.fields["note"].orEmpty(),
             startDate = edit.fields["start"].orEmpty(),
             endDate = edit.fields["end"].orEmpty(),
+            icon = edit.fields["icon"].orEmpty(),
         ) ?: Project(
             id = edit.targetId.ifBlank { "prj_preview" },
             name = edit.fields["name"].orEmpty(),
             note = edit.fields["note"].orEmpty(),
             startDate = edit.fields["start"].orEmpty(),
             endDate = edit.fields["end"].orEmpty(),
+            icon = edit.fields["icon"].orEmpty(),
         )
 
     private fun projectOf(ledger: Ledger, edit: AiEdit) = ledger.projects.firstOrNull { it.id == edit.targetId }

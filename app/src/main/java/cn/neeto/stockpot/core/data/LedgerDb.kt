@@ -115,7 +115,8 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
                 start_date TEXT NOT NULL,
                 end_date TEXT NOT NULL,
                 archived INTEGER NOT NULL,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                icon TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent(),
         )
@@ -161,6 +162,10 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
         }
         if (oldVersion < 4) {
             db.execSQL("ALTER TABLE wallets ADD COLUMN history TEXT NOT NULL DEFAULT ''")
+        }
+        if (oldVersion < 5) {
+            // 项目图标：老账本先给空串，界面上按文件夹显示
+            db.execSQL("ALTER TABLE projects ADD COLUMN icon TEXT NOT NULL DEFAULT ''")
         }
     }
 
@@ -244,6 +249,7 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
                                 endDate = cursor.text("end_date"),
                                 archived = cursor.bool("archived"),
                                 createdAt = cursor.text("created_at"),
+                                icon = cursor.text("icon"),
                             ),
                         )
                     }
@@ -586,6 +592,7 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
                 put("end_date", project.endDate)
                 put("archived", if (project.archived) 1 else 0)
                 put("created_at", project.createdAt)
+                put("icon", project.icon)
             },
             SQLiteDatabase.CONFLICT_REPLACE,
         )
@@ -685,7 +692,7 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
     companion object {
         /** 应用私有目录下的文件，`getDatabasePath` 拼出完整路径。 */
         const val NAME = "ledger.db"
-        const val VERSION = 4
+        const val VERSION = 5
 
         private val json = Json { ignoreUnknownKeys = true }
         private val historySerializer = ListSerializer(BalanceChange.serializer())

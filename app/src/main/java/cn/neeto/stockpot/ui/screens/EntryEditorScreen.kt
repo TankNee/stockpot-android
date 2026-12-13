@@ -104,6 +104,7 @@ import cn.neeto.stockpot.ui.components.IconSegmented
 import cn.neeto.stockpot.ui.components.IconOption
 import cn.neeto.stockpot.ui.components.InlineField
 import cn.neeto.stockpot.ui.components.PrimaryButton
+import cn.neeto.stockpot.ui.components.DEFAULT_PROJECT_ICON
 import cn.neeto.stockpot.ui.components.PotPillButton
 import cn.neeto.stockpot.ui.components.PillTone
 import cn.neeto.stockpot.ui.components.Amount
@@ -1020,6 +1021,7 @@ internal fun ProjectPickerSheet(
             ProjectPickRow(
                 name = "不归项目",
                 subtitle = "这笔不算在任何项目里",
+                icon = "dots",
                 active = selectedId.isEmpty(),
                 onClick = { onPick("") },
             )
@@ -1030,6 +1032,7 @@ internal fun ProjectPickerSheet(
                     subtitle = listOf(project.note, projectRange(project))
                         .filter { it.isNotBlank() }
                         .joinToString("  ·  "),
+                    icon = project.icon.ifBlank { DEFAULT_PROJECT_ICON },
                     active = project.id == selectedId,
                     onClick = { onPick(project.id) },
                 )
@@ -1043,6 +1046,7 @@ internal fun ProjectPickerSheet(
 private fun ProjectPickRow(
     name: String,
     subtitle: String,
+    icon: String,
     active: Boolean,
     onClick: () -> Unit,
 ) {
@@ -1056,6 +1060,8 @@ private fun ProjectPickRow(
             .padding(horizontal = 10.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        CategoryGlyph(icon, size = 17.dp, tint = if (active) colors.brandInk else colors.ink3)
+        Spacer(Modifier.width(9.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 text = name,

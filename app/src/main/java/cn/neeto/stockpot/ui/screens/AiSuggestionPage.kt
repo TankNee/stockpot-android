@@ -49,6 +49,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.neeto.stockpot.ui.components.Haptic
+import cn.neeto.stockpot.ui.components.rememberHaptics
 import cn.neeto.stockpot.ui.theme.LocalPotColors
 
 /**
@@ -79,6 +81,7 @@ fun AiSuggestionPage(
     onStart: () -> Unit,
 ) {
     val colors = LocalPotColors.current
+    val haptics = rememberHaptics()
     var shown by remember(item.label) { mutableStateOf(false) }
     LaunchedEffect(item.label) { shown = true }
 
@@ -99,7 +102,14 @@ fun AiSuggestionPage(
                 .padding(start = 12.dp, end = 16.dp, top = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AiCircleButton(icon = Icons.Outlined.ArrowBack, hint = "返回", onClick = onBack)
+            AiCircleButton(
+                icon = Icons.Outlined.ArrowBack,
+                hint = "返回",
+                onClick = {
+                    haptics(Haptic.Tap)
+                    onBack()
+                },
+            )
             Spacer(Modifier.width(10.dp))
             Text(item.label, style = MaterialTheme.typography.labelMedium, color = colors.ink3)
         }
@@ -230,7 +240,13 @@ fun AiSuggestionPage(
                 .padding(horizontal = 20.dp)
                 .padding(top = 8.dp, bottom = 20.dp),
         ) {
-            AiPrimaryButton(text = "就这样问", onClick = onStart)
+            AiPrimaryButton(
+                text = "就这样问",
+                onClick = {
+                    haptics(Haptic.Confirm)
+                    onStart()
+                },
+            )
         }
     }
 }

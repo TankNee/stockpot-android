@@ -101,6 +101,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cn.neeto.stockpot.core.ai.AiEdit
 import cn.neeto.stockpot.core.data.Fmt
 import cn.neeto.stockpot.core.data.StockMath
 import cn.neeto.stockpot.AppShortcuts
@@ -323,6 +324,8 @@ fun PotRoot(
     var aiHistoryOpen by remember { mutableStateOf(false) }
     // AI 改完账的确认页：压在整页之上，连状态栏一起接管
     var aiReviewOpen by remember { mutableStateOf(false) }
+    // 退场动画放完之前 aiReviewOpen 已经是 false，改动列表另留一份照着画
+    var reviewHold by remember { mutableStateOf<List<AiEdit>>(emptyList()) }
     // AI 建议的二级页：整页盖住外壳，和「挑一笔」同一层
     var aiSuggestion by remember { mutableStateOf<AiSuggestion?>(null) }
     // 退出动画还在放的时候上面已经是 null 了，留一份最后打开的那条照着画
@@ -815,8 +818,8 @@ fun PotRoot(
                                         ledger = ledger,
                                         onBack = { popOverlay() },
                                         onOpenProject = { openProject(it) },
-                                        onCreate = { name, note, start, end ->
-                                            vm.createProject(name, note, start, end)
+                                        onCreate = { name, note, start, end, icon ->
+                                            vm.createProject(name, note, start, end, icon)
                                             toast = "项目已创建"
                                         },
                                     )
@@ -1243,10 +1246,21 @@ fun PotRoot(
             val conversations by vm.ai.conversations.collectAsStateWithLifecycle()
             val aiLedger by vm.ledger.collectAsStateWithLifecycle()
             val aiPending = vm.ai.state.collectAsStateWithLifecycle().value.pending
-            if (aiReviewOpen) {
+            SideEffect { if (aiReviewOpen) reviewHold = aiPending }
+            // 从底下拉上来：这一页是「把改动摆出来给你过目」的任务页，
+            // 之前它是硬切换，点「查看」的那一下整屏就换了，看不出从哪儿来的
+            AnimatedVisibility(
+                visible = aiReviewOpen,
+                enter = slideInVertically(
+                    animationSpec = tween(320, easing = FastOutSlowInEasing),
+                ) { height -> height } + fadeIn(tween(180)),
+                exit = slideOutVertically(
+                    animationSpec = tween(260, easing = FastOutSlowInEasing),
+                ) { height -> height } + fadeOut(tween(150)),
+            ) {
                 AiReviewOverlay(
                     ledger = aiLedger,
-                    edits = aiPending,
+                    edits = if (aiReviewOpen) aiPending else reviewHold,
                     onUpdate = { vm.ai.updatePending(it) },
                     onRemove = { vm.ai.removePending(it) },
                     onApply = {

@@ -319,8 +319,9 @@ class PotViewModel(app: Application) : AndroidViewModel(app) {
 
     /* ------------------------------ 项目 ------------------------------ */
 
-    fun createProject(name: String, note: String, start: String, end: String) = store.update { current ->
-        val (projects, _) = LedgerOps.addProject(current.projects, name, note, start, end)
+    fun createProject(name: String, note: String, start: String, end: String, icon: String = "") =
+        store.update { current ->
+        val (projects, _) = LedgerOps.addProject(current.projects, name, note, start, end, icon)
         current.copy(projects = projects)
     }
 

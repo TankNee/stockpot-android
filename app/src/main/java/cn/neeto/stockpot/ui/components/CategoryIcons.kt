@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.DirectionsBus
 import androidx.compose.material.icons.outlined.DirectionsTransit
 import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.FitnessCenter
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Flight
 import androidx.compose.material.icons.outlined.House
 import androidx.compose.material.icons.outlined.Key
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.outlined.LocalCafe
 import androidx.compose.material.icons.outlined.LocalDining
 import androidx.compose.material.icons.outlined.LocalGasStation
 import androidx.compose.material.icons.outlined.LocalParking
+import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.LocalTaxi
 import androidx.compose.material.icons.outlined.Medication
 import androidx.compose.material.icons.outlined.MenuBook
@@ -57,6 +59,7 @@ import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.TakeoutDining
 import androidx.compose.material.icons.outlined.TrendingUp
 import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.material.icons.outlined.WorkOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -134,6 +137,10 @@ private val ICONS: Map<String, ImageVector> = linkedMapOf(
     "refund" to Icons.Outlined.Refresh,
     "transfer" to Icons.Outlined.SwapHoriz,
     "wallet" to Icons.Outlined.AccountBalanceWallet,
+    // 项目（也放在同一套里，方便项目挑图标）
+    "folder" to Icons.Outlined.Folder,
+    "work" to Icons.Outlined.WorkOutline,
+    "move" to Icons.Outlined.LocalShipping,
     // 兜底
     "dots" to Icons.Outlined.MoreHoriz,
 )
@@ -153,7 +160,7 @@ private val LABELS: Map<String, String> = mapOf(
     "phone" to "通讯", "net" to "网络",
     "gift" to "人情", "redpacket" to "红包",
     "salary" to "工资", "bonus" to "奖金", "invest" to "理财", "refund" to "退款",
-    "transfer" to "转账", "wallet" to "账户",
+    "transfer" to "转账", "folder" to "文件夹", "work" to "工作", "move" to "搬迁", "wallet" to "账户",
     "dots" to "其他",
 )
 
@@ -168,6 +175,9 @@ fun cn.neeto.stockpot.core.model.CategoryDef.effectiveIcon(): String =
 
 /** 未知 key 返回 null，界面自己决定退回文字。 */
 fun categoryIcon(key: String): ImageVector? = ICONS[key]
+
+/** 项目没设图标时的默认：文件夹 */
+const val DEFAULT_PROJECT_ICON = "folder"
 
 fun categoryIconLabel(key: String): String = LABELS[key] ?: ""
 
