@@ -493,27 +493,29 @@ fun ProjectEditorDialog(
         )
         Spacer(Modifier.height(12.dp))
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                // 图标和名称并排：一眼看出这个项目长什么样，也顺手能换
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier
-                            .size(46.dp)
-                            .clip(RoundedCornerShape(13.dp))
-                            .background(colors.brandTint)
-                            .clickable { pickingIcon = true },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CategoryGlyph(
-                            key = icon.ifBlank { DEFAULT_PROJECT_ICON },
-                            size = 22.dp,
-                            tint = colors.brandInk,
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        DialogField("名称", name, "比如 杭州出差") { name = it }
-                    }
-                }
+                // 图标和名称并排：一眼看出这个项目长什么样，也顺手能换。
+                // 图标块和输入框等高底对齐，标签「名称」提到上面，视觉上就是并排的两个格子
+                DialogField(
+                    label = "名称",
+                    value = name,
+                    placeholder = "比如 杭州出差",
+                    leading = {
+                        Box(
+                            Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colors.brandTint)
+                                .clickable { pickingIcon = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CategoryGlyph(
+                                key = icon.ifBlank { DEFAULT_PROJECT_ICON },
+                                size = 24.dp,
+                                tint = colors.brandInk,
+                            )
+                        }
+                    },
+                ) { name = it }
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = "点左边的图标可以换一个",
@@ -595,27 +597,39 @@ fun ProjectEditorDialog(
 }
 
 @Composable
-private fun DialogField(label: String, value: String, placeholder: String, onChange: (String) -> Unit) {
+private fun DialogField(
+    label: String,
+    value: String,
+    placeholder: String,
+    leading: (@Composable () -> Unit)? = null,
+    onChange: (String) -> Unit,
+) {
     val colors = LocalPotColors.current
     Column {
         Text(label, style = MaterialTheme.typography.labelSmall, color = colors.ink3)
         Spacer(Modifier.height(4.dp))
-        TextField(
-            value = value,
-            onValueChange = onChange,
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text(placeholder, color = colors.ink3, fontSize = 14.sp) },
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            textStyle = MaterialTheme.typography.bodyMedium,
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = colors.panel2,
-                unfocusedContainerColor = colors.panel2,
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
-                cursorColor = colors.brand,
-            ),
-        )
+        Row(verticalAlignment = Alignment.Bottom) {
+            if (leading != null) {
+                leading()
+                Spacer(Modifier.width(10.dp))
+            }
+            TextField(
+                value = value,
+                onValueChange = onChange,
+                modifier = Modifier.weight(1f),
+                placeholder = { Text(placeholder, color = colors.ink3, fontSize = 14.sp) },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                textStyle = MaterialTheme.typography.bodyMedium,
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = colors.panel2,
+                    unfocusedContainerColor = colors.panel2,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    cursorColor = colors.brand,
+                ),
+            )
+        }
     }
 }
 
