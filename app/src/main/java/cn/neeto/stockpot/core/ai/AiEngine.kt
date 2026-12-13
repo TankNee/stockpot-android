@@ -791,6 +791,8 @@ class AiEngine(
             appendLine()
             appendLine("## 怎么干活")
             appendLine("- 任何具体数字都必须来自工具。问「这个月花了多少」先调 summarize_month；问某笔消费调 search_entries。")
+            appendLine("- **算数一律用 calc，不要心算**：加总、百分比、平均、差额，把算式写给它。" +
+                "多笔金额相加尤其要走它——你自己加出来的数经常只差几十块，但看着很像对的。")
             appendLine("- 一次查不全就多查几次：先看汇总，再钻进最大的那个分类。这是正常的，别偷懒。")
             appendLine("- 账本里查得到的事，不要上网搜；账本里没有的（行情、政策、汇率）才用 web_search。")
             appendLine("- 你能改账本：记一笔、改一笔、删一笔；账户、项目、分类、规则的增删改；" +
@@ -843,6 +845,7 @@ class AiEngine(
     private suspend fun collectTools(settings: AiSettings): List<AiTool> {
         val tools = mutableListOf<AiTool>()
         tools += LedgerTools.all(ctx)
+        tools += CalcTool.all()
         // DeepSeek 那一路用主接口的 key，独立搜索服务的 key 可以不填
         val searchReady = settings.searchProvider == WebTools.SEARCH_DEEPSEEK ||
             settings.searchKey.isNotBlank()

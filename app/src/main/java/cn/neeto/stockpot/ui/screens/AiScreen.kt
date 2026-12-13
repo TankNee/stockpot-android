@@ -1,36 +1,44 @@
 package cn.neeto.stockpot.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -47,21 +55,28 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddComment
+import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.DonutLarge
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.TrendingUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,17 +92,20 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.neeto.stockpot.core.ai.AiAttachment
 import cn.neeto.stockpot.core.ai.AiFiles
@@ -128,6 +146,8 @@ fun AiScreen(
     vm: PotViewModel,
     onToast: (String) -> Unit = {},
     onOpenReview: () -> Unit = {},
+    /** 二级页开着的时候，底栏该收起来——不然它压在「就这样问」上面 */
+    onDetailOpen: (Boolean) -> Unit = {},
 ) {
     val state by vm.ai.state.collectAsStateWithLifecycle()
     val settings by vm.aiPrefs.collectAsStateWithLifecycle()
@@ -146,6 +166,19 @@ fun AiScreen(
     // 点开看大图的那张
     var viewer by remember { mutableStateOf<AiAttachment?>(null) }
 
+    // 建议的二级页。退出动画还在放的时候 detail 已经是 null 了，
+    // 所以另存一份「最后打开的那条」，动画过程中照着它画
+    var detail by remember { mutableStateOf<AiSuggestion?>(null) }
+    var kept by remember { mutableStateOf<AiSuggestion?>(null) }
+    LaunchedEffect(detail) { if (detail != null) kept = detail }
+
+    // 返回键先退二级页，而不是直接切 tab
+    BackHandler(enabled = detail != null) { detail = null }
+
+    LaunchedEffect(detail != null) { onDetailOpen(detail != null) }
+    // 切 tab 走了也要把底栏还回去，否则下次进来它是收着的
+    DisposableEffect(Unit) { onDispose { onDetailOpen(false) } }
+
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         val att = AiFiles.importImage(context, uri)
@@ -157,13 +190,28 @@ fun AiScreen(
         if (att == null) onToast("这个文件读不了，先转成 txt / csv / md") else pending = pending + att
     }
 
-    Column(Modifier.fillMaxSize()) {
+    // 二级页打开时主页面往左退一点、压暗一点：两页之间有前后关系，不是一块盖上去
+    val depth by animateFloatAsState(
+        targetValue = if (detail != null) 1f else 0f,
+        animationSpec = tween(280, easing = FastOutSlowInEasing),
+        label = "aiDepth",
+    )
+
+    Box(Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                translationX = -depth * 16.dp.toPx()
+                alpha = 1f - depth * 0.18f
+            },
+    ) {
         Box(Modifier.weight(1f)) {
             when {
                 !configured -> AiSetupPrompt()
                 state.messages.isEmpty() -> AiWelcome(
                     model = settings.model,
-                    onPick = { vm.ai.send(it) },
+                    onOpen = { detail = it },
                 )
 
                 else -> AiTranscript(
@@ -231,6 +279,30 @@ fun AiScreen(
             },
             onStop = { vm.ai.stop() },
         )
+    }
+
+        // 建议的二级页：整页从右边推进来，退出反着滑回去
+        AnimatedVisibility(
+            visible = detail != null,
+            enter = slideInHorizontally(
+                animationSpec = tween(300, easing = FastOutSlowInEasing),
+            ) { width -> width } + fadeIn(tween(180)),
+            exit = slideOutHorizontally(
+                animationSpec = tween(260, easing = FastOutSlowInEasing),
+            ) { width -> width } + fadeOut(tween(150)),
+        ) {
+            kept?.let { item ->
+                AiSuggestionDetail(
+                    item = item,
+                    onBack = { detail = null },
+                    onStart = {
+                        // 先关页面再发，不然输入框会在退场动画底下闪一下
+                        detail = null
+                        vm.ai.send(item.prompt)
+                    },
+                )
+            }
+        }
     }
 
     // 点图看大图：整屏黑底，点哪儿都关
@@ -630,15 +702,74 @@ private fun AiAvatar() {
 /* ------------------------------ 空态 ------------------------------ */
 
 /** 建议问题：直接点就发，省掉「我该问什么」这道坎 */
-private val aiSuggestions: List<Pair<String, String>> = listOf(
-    "这个月花了多少，跟上月比呢" to "月度体检",
-    "钱主要花在哪了" to "花销透视",
-    "我的净资产有多少" to "资产与负债",
-    "股票现在赚了多少" to "持仓盈亏",
+/**
+ * 空态里的四张建议卡。
+ *
+ * 点一下不是直接把那句话发出去，而是先开一个二级页：把「它会怎么做」「会用到什么」摊开，
+ * 再决定要不要问。直接发出去看着利索，但用户其实不知道点下去会发生什么。
+ */
+internal data class AiSuggestion(
+    val label: String,
+    val title: String,
+    val prompt: String,
+    val icon: ImageVector,
+    val points: List<String>,
+    val tools: List<String>,
+)
+
+private val aiSuggestions = listOf(
+    AiSuggestion(
+        label = "月度体检",
+        title = "这个月花得怎么样",
+        prompt = "这个月花了多少，跟上月比呢",
+        icon = Icons.Outlined.CalendarMonth,
+        points = listOf(
+            "把这个月和上个月的收支并排放，先算出差额",
+            "挑出涨跌最大的三个分类，再钻到具体的几笔",
+            "最后只给一条能落地的建议",
+        ),
+        tools = listOf("翻账单", "算数"),
+    ),
+    AiSuggestion(
+        label = "花销透视",
+        title = "钱主要花在哪了",
+        prompt = "钱主要花在哪了",
+        icon = Icons.Outlined.DonutLarge,
+        points = listOf(
+            "按分类拆出占比，指出最大的三类",
+            "把最大的那类按商户归堆，看是不是固定消费",
+            "退款已抵在原消费上，不会重复计算",
+        ),
+        tools = listOf("翻账单", "算数"),
+    ),
+    AiSuggestion(
+        label = "资产与负债",
+        title = "我的净资产有多少",
+        prompt = "我的净资产有多少",
+        icon = Icons.Outlined.AccountBalance,
+        points = listOf(
+            "汇总各账户余额，信用卡欠款算负债",
+            "加上券商持仓的市值和账户现金",
+            "按账户类型给出资产构成",
+        ),
+        tools = listOf("看账户", "持仓", "算数"),
+    ),
+    AiSuggestion(
+        label = "持仓盈亏",
+        title = "股票现在赚了多少",
+        prompt = "股票现在赚了多少",
+        icon = Icons.Outlined.TrendingUp,
+        points = listOf(
+            "算总市值、成本、浮动盈亏和今日盈亏",
+            "逐个账户列出市值和持仓只数",
+            "单只占比过高时提醒集中度",
+        ),
+        tools = listOf("持仓", "算数", "行情"),
+    ),
 )
 
 @Composable
-private fun AiWelcome(model: String, onPick: (String) -> Unit) {
+private fun AiWelcome(model: String, onOpen: (AiSuggestion) -> Unit) {
     val colors = LocalPotColors.current
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
@@ -658,10 +789,10 @@ private fun AiWelcome(model: String, onPick: (String) -> Unit) {
             ) {
                 Column {
                     SuggestionRow(
-                        label = item.second,
-                        prompt = item.first,
+                        label = item.label,
+                        prompt = item.prompt,
                         primary = index == 0,
-                        onClick = { onPick(item.first) },
+                        onClick = { onOpen(item) },
                     )
                     if (index != aiSuggestions.lastIndex) Spacer(Modifier.height(8.dp))
                 }
@@ -696,17 +827,43 @@ private fun SuggestionRow(
     onClick: () -> Unit,
 ) {
     val colors = LocalPotColors.current
+    // 按下去缩一点点、底色压深一点：这一步既是反馈，也是「要进下一页」的预告
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.985f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 900f),
+        label = "suggestionScale",
+    )
+    val background by animateColorAsState(
+        targetValue = when {
+            primary && pressed -> colors.brand.copy(alpha = 0.22f)
+            primary -> colors.brandTint
+            pressed -> colors.panel2
+            else -> colors.panel
+        },
+        animationSpec = tween(120),
+        label = "suggestionTint",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(PotCardShape)
-            .background(if (primary) colors.brandTint else colors.panel)
+            .background(background)
             .border(
                 width = 1.dp,
                 color = if (primary) colors.brand.copy(alpha = 0.22f) else colors.line,
                 shape = PotCardShape,
             )
-            .clickable { onClick() }
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            )
             .padding(horizontal = 14.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -732,6 +889,281 @@ private fun SuggestionRow(
                 .clip(CircleShape)
                 .background(if (primary) colors.brand.copy(alpha = 0.16f) else colors.panel2)
                 .padding(horizontal = 8.dp, vertical = 4.dp),
+        )
+    }
+}
+
+/* ------------------------------ 建议的二级页 ------------------------------ */
+
+/**
+ * 点开一张建议卡之后。
+ *
+ * 这页不是把提示词原样丢出去，而是先让人看清「它会怎么做」「会用到什么」「到底发出去哪句话」。
+ * 主页面在底下往左退、压暗，两页之间有前后关系；返回键、返回按钮、左滑之外的点遮罩都不用。
+ */
+@Composable
+private fun AiSuggestionDetail(
+    item: AiSuggestion,
+    onBack: () -> Unit,
+    onStart: () -> Unit,
+) {
+    val colors = LocalPotColors.current
+    var shown by remember(item.label) { mutableStateOf(false) }
+    LaunchedEffect(item.label) { shown = true }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.canvas)
+            // 吃掉点击：二级页盖住的地方不该把手指传给底下那页
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) {},
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 16.dp, top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AiCircleButton(icon = Icons.Outlined.ArrowBack, hint = "返回", onClick = onBack)
+            Spacer(Modifier.width(10.dp))
+            // 面包屑写建议名，不写「建议」两个字：下面的大标题已经说明内容了
+            Text(item.label, style = MaterialTheme.typography.labelMedium, color = colors.ink3)
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp),
+        ) {
+            Spacer(Modifier.height(18.dp))
+            AiPopIn(shown = shown, delay = 0) {
+                Box(
+                    Modifier
+                        .size(54.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(colors.brandTint),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        item.icon,
+                        contentDescription = null,
+                        tint = colors.brandInk,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            AiPopIn(shown = shown, delay = 40) {
+                Text(
+                    text = item.title,
+                    fontSize = 22.sp,
+                    lineHeight = 30.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.ink,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            AiPopIn(shown = shown, delay = 80) {
+                Text(
+                    text = "发出去之前可以先回输入框改措辞。它只会查账本，不会动任何数据。",
+                    fontSize = 13.sp,
+                    lineHeight = 20.sp,
+                    color = colors.ink3,
+                )
+            }
+
+            Spacer(Modifier.height(22.dp))
+            AiPopIn(shown = shown, delay = 110) { SectionCaption("它会这么做") }
+            item.points.forEachIndexed { index, point ->
+                AiPopIn(shown = shown, delay = 140 + index * 55) {
+                    Row(Modifier.padding(vertical = 5.dp)) {
+                        Box(
+                            Modifier
+                                .padding(top = 1.dp)
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(colors.panel2),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("${index + 1}", fontSize = 10.5.sp, color = colors.ink3)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = point,
+                            fontSize = 14.sp,
+                            lineHeight = 21.sp,
+                            color = colors.ink2,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
+            AiPopIn(shown = shown, delay = 320) {
+                SectionCaption("会用到")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item.tools.forEach { tool ->
+                        Text(
+                            text = tool,
+                            fontSize = 11.5.sp,
+                            color = colors.ink3,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(colors.panel2)
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(20.dp))
+            AiPopIn(shown = shown, delay = 360) {
+                SectionCaption("将发送")
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.panel)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .width(2.dp)
+                            .height(18.dp)
+                            .clip(RoundedCornerShape(1.dp))
+                            .background(colors.brand.copy(alpha = 0.5f)),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = "「${item.prompt}」",
+                        fontSize = 14.5.sp,
+                        lineHeight = 22.sp,
+                        color = colors.ink,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            Spacer(Modifier.height(28.dp))
+        }
+
+        // 底部主按钮。留 96dp 是因为底栏是浮在页面上的，别让它压住按钮
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(top = 8.dp, bottom = 20.dp),
+        ) {
+            AiPrimaryButton(text = "就这样问", onClick = onStart)
+        }
+    }
+}
+
+@Composable
+private fun SectionCaption(text: String) {
+    val colors = LocalPotColors.current
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = colors.ink3,
+        modifier = Modifier.padding(bottom = 8.dp),
+    )
+}
+
+/** 进入时一段一段浮上来：和空态那排建议卡同一个节奏，不整页糊上去 */
+@Composable
+private fun AiPopIn(shown: Boolean, delay: Int, content: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible = shown,
+        enter = fadeIn(tween(260, delayMillis = delay, easing = FastOutSlowInEasing)) +
+            slideInVertically(tween(260, delayMillis = delay, easing = FastOutSlowInEasing)) { it / 4 },
+    ) {
+        content()
+    }
+}
+
+/** 顶栏那颗圆钮：按下去缩到 0.9，松手弹回来 */
+@Composable
+private fun AiCircleButton(icon: ImageVector, hint: String, onClick: () -> Unit) {
+    val colors = LocalPotColors.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.9f else 1f,
+        animationSpec = spring(dampingRatio = 0.5f, stiffness = 800f),
+        label = "circleScale",
+    )
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(CircleShape)
+            .background(if (pressed) colors.panel2 else colors.panel)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = hint, tint = colors.ink2, modifier = Modifier.size(19.dp))
+    }
+}
+
+/** 主按钮：按下去缩一点、颜色压深一点，松手弹回来 */
+@Composable
+private fun AiPrimaryButton(text: String, onClick: () -> Unit) {
+    val colors = LocalPotColors.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.975f else 1f,
+        animationSpec = spring(dampingRatio = 0.5f, stiffness = 700f),
+        label = "primaryScale",
+    )
+    val background by animateColorAsState(
+        targetValue = if (pressed) colors.brandInk else colors.brand,
+        animationSpec = tween(120),
+        label = "primaryTint",
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(RoundedCornerShape(16.dp))
+            .background(background)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = text,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+            color = colors.onBrand,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            Icons.Filled.ArrowUpward,
+            contentDescription = null,
+            tint = colors.onBrand,
+            modifier = Modifier.size(18.dp),
         )
     }
 }

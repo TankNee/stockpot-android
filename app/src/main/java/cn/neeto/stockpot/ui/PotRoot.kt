@@ -321,6 +321,8 @@ fun PotRoot(
     var aiHistoryOpen by remember { mutableStateOf(false) }
     // AI 改完账的确认页：压在整页之上，连状态栏一起接管
     var aiReviewOpen by remember { mutableStateOf(false) }
+    // AI 建议的二级页开着时，底栏收起来：它要占满整页
+    var aiDetailOpen by remember { mutableStateOf(false) }
     // 长按某一行流水之后等确认的那一条
     var pendingDelete by remember { mutableStateOf<Entry?>(null) }
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
@@ -715,6 +717,7 @@ fun PotRoot(
                                         vm = vm,
                                         onToast = { toast = it },
                                         onOpenReview = { aiReviewOpen = true },
+                                        onDetailOpen = { aiDetailOpen = it },
                                     )
 
                                     current == ROUTE_AI_SETTINGS -> AiSettingsScreen(
@@ -1081,7 +1084,8 @@ fun PotRoot(
                     // 键盘弹起时不退场：它本来就被键盘盖住了，退场只会在键盘落下那一刻
                     // 先空一拍再滑回来——那半拍就是看着"卡"的来源。让它待着，
                     // 键盘一走就是自然露出来，输入框同时落回它上面
-                    visible = !overlay,
+                    // AI 的建议二级页要占满整页，底栏这时候也让开
+                    visible = !overlay && !aiDetailOpen,
                     enter = slideInVertically(
                         animationSpec = tween(200, easing = FastOutSlowInEasing),
                     ) { height -> height } + fadeIn(tween(150)),
