@@ -139,6 +139,7 @@ import cn.neeto.stockpot.ui.screens.RefundScreen
 import cn.neeto.stockpot.ui.screens.EntriesScreen
 import cn.neeto.stockpot.ui.screens.EntryEditorScreen
 import cn.neeto.stockpot.ui.screens.ImportScreen
+import cn.neeto.stockpot.ui.screens.ItemSettingsScreen
 import cn.neeto.stockpot.ui.screens.OverviewScreen
 import cn.neeto.stockpot.ui.screens.RulesScreen
 import cn.neeto.stockpot.ui.screens.ProjectDetailScreen
@@ -201,6 +202,8 @@ private const val ROUTE_REFUNDS = "settings/refunds"
 private const val ROUTE_THEME = "settings/theme"
 /** AI 的接口、模型、MCP、技能都在这一页 */
 private const val ROUTE_AI_SETTINGS = "settings/ai"
+/** 物品：白边图粗细、抠图容差、成本口径 */
+private const val ROUTE_ITEM_SETTINGS = "settings/items"
 private const val TAB_AI = "ai"
 private const val STOCK_ACC_PREFIX = "stock-acc/"
 private const val STOCK_DETAIL_PREFIX = "stock/"
@@ -222,7 +225,8 @@ private fun routeOrder(route: String): Int = when {
     route.startsWith(STOCK_ACC_PREFIX) -> 95
     route == ROUTE_STOCKS -> 94
     route == ROUTE_CATEGORIES || route == ROUTE_RULES || route == ROUTE_DATA ||
-        route == ROUTE_REFUNDS || route == ROUTE_THEME || route == ROUTE_AI_SETTINGS -> 93
+        route == ROUTE_REFUNDS || route == ROUTE_THEME || route == ROUTE_AI_SETTINGS ||
+        route == ROUTE_ITEM_SETTINGS -> 93
     route == ROUTE_ACCOUNT -> 92
     route == ROUTE_TITLE_SWAP -> 91
     route == ROUTE_PROJECTS || route == ROUTE_IMPORT -> 90
@@ -237,7 +241,7 @@ private fun isOverlay(route: String): Boolean =
         route == ROUTE_TITLE_SWAP ||
         route == ROUTE_ACCOUNT || route == ROUTE_CATEGORIES || route == ROUTE_RULES ||
         route == ROUTE_DATA || route == ROUTE_REFUNDS || route == ROUTE_THEME ||
-        route == ROUTE_AI_SETTINGS
+        route == ROUTE_AI_SETTINGS || route == ROUTE_ITEM_SETTINGS
 
 /** tab 访问轨迹，用来接管返回键：去哪儿的顺序都记着，返回就一步步退。 */
 private const val TRAIL_SEP = "|"
@@ -722,14 +726,22 @@ fun PotRoot(
                                     )
 
                                     current == "assets" -> AssetsScreen(
+                                        vm = vm,
                                         ledger = ledger,
                                         phase = phase,
                                         stockValue = stockTotals.total,
                                         stockPnl = stockTotals.pnl,
                                         stockAccountCount = ledger.stockAccounts.size,
+                                        itemValue = if (prefs.itemCountInAssets) {
+                                            cn.neeto.stockpot.core.item.ItemMath.totalValue(ledger.items)
+                                        } else {
+                                            0L
+                                        },
+                                        itemCostMode = prefs.itemCostMode,
                                         onOpenStocks = { openOverlay(ROUTE_STOCKS) },
                                         onAdd = { openWallet(null) },
                                         onOpenWallet = { openWallet(it) },
+                                        onOpenItemSettings = { openOverlay(ROUTE_ITEM_SETTINGS) },
                                     )
 
                                     current == "ai" -> AiScreen(
@@ -756,6 +768,12 @@ fun PotRoot(
                                         onOpenData = { openOverlay(ROUTE_DATA) },
                                         onOpenTheme = { openOverlay(ROUTE_THEME) },
                                         onOpenAi = { openOverlay(ROUTE_AI_SETTINGS) },
+                                        onOpenItems = { openOverlay(ROUTE_ITEM_SETTINGS) },
+                                    )
+
+                                    current == ROUTE_ITEM_SETTINGS -> ItemSettingsScreen(
+                                        vm = vm,
+                                        onBack = { popOverlay() },
                                     )
 
                                     current == ROUTE_THEME -> ThemeScreen(

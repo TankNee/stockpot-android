@@ -10,6 +10,7 @@ import cn.neeto.stockpot.core.model.CategoryDef
 import cn.neeto.stockpot.core.model.Entry
 import cn.neeto.stockpot.core.model.Holding
 import cn.neeto.stockpot.core.model.ImportRecord
+import cn.neeto.stockpot.core.model.Item
 import cn.neeto.stockpot.core.model.Ledger
 import cn.neeto.stockpot.core.model.Project
 import cn.neeto.stockpot.core.model.Rule
@@ -122,6 +123,24 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
         )
         db.execSQL("CREATE TABLE ignored_duplicates (value TEXT PRIMARY KEY NOT NULL, position INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE ignored_repayments (value TEXT PRIMARY KEY NOT NULL, position INTEGER NOT NULL)")
+        db.execSQL(
+            """
+            CREATE TABLE items (
+                id TEXT PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                price INTEGER NOT NULL,
+                bought_at TEXT NOT NULL,
+                status TEXT NOT NULL,
+                note TEXT NOT NULL,
+                photo TEXT NOT NULL,
+                cutout TEXT NOT NULL,
+                uses INTEGER NOT NULL DEFAULT 0,
+                retired_at TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """.trimIndent(),
+        )
         db.execSQL("CREATE TABLE stocks (id TEXT PRIMARY KEY NOT NULL, code TEXT NOT NULL, name TEXT NOT NULL, market TEXT NOT NULL, updated_at TEXT NOT NULL)")
         db.execSQL(
             """
@@ -166,6 +185,27 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
         if (oldVersion < 5) {
             // 项目图标：老账本先给空串，界面上按文件夹显示
             db.execSQL("ALTER TABLE projects ADD COLUMN icon TEXT NOT NULL DEFAULT ''")
+        }
+        if (oldVersion < 6) {
+            // 物品（实物资产）：老库先建一张空表，用户点进物品栏再慢慢加
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS items (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    name TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    price INTEGER NOT NULL,
+                    bought_at TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    note TEXT NOT NULL,
+                    photo TEXT NOT NULL,
+                    cutout TEXT NOT NULL,
+                    uses INTEGER NOT NULL DEFAULT 0,
+                    retired_at TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """.trimIndent(),
+            )
         }
     }
 
@@ -250,6 +290,28 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
                                 archived = cursor.bool("archived"),
                                 createdAt = cursor.text("created_at"),
                                 icon = cursor.text("icon"),
+                            ),
+                        )
+                    }
+                }
+            },
+            items = db.rawQuery("SELECT * FROM items ORDER BY created_at DESC", null).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) {
+                        add(
+                            Item(
+                                id = cursor.text("id"),
+                                name = cursor.text("name"),
+                                kind = cursor.text("kind"),
+                                price = cursor.long("price"),
+                                boughtAt = cursor.text("bought_at"),
+                                status = cursor.text("status"),
+                                note = cursor.text("note"),
+                                photo = cursor.text("photo"),
+                                cutout = cursor.text("cutout"),
+                                uses = cursor.int("uses"),
+                                retiredAt = cursor.text("retired_at"),
+                                createdAt = cursor.text("created_at"),
                             ),
                         )
                     }
@@ -415,6 +477,10 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
             db.delete("projects", null, null)
             after.projects.forEach { putProject(db, it) }
         }
+        if (before.items != after.items) {
+            db.delete("items", null, null)
+            after.items.forEach { putItem(db, it) }
+        }
         if (before.ignoredDuplicates != after.ignoredDuplicates) {
             db.delete("ignored_duplicates", null, null)
             after.ignoredDuplicates.forEachIndexed { index, value ->
@@ -496,6 +562,7 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
         }
         ledger.wallets.forEach { putWallet(db, it) }
         ledger.projects.forEach { putProject(db, it) }
+        ledger.items.forEach { putItem(db, it) }
         ledger.ignoredDuplicates.forEachIndexed { index, value ->
             db.insertOrThrow("ignored_duplicates", null, ContentValues().apply {
                 put("value", value)
@@ -598,8 +665,29 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
         )
     }
 
-    private fun putStock(db: SQLiteDatabase, stock: Stock) {
+    private fun putItem(db: SQLiteDatabase, item: Item) {
         db.insertWithOnConflict(
+            "items",
+            null,
+            ContentValues().apply {
+                put("id", item.id)
+                put("name", item.name)
+                put("kind", item.kind)
+                put("price", item.price)
+                put("bought_at", item.boughtAt)
+                put("status", item.status)
+                put("note", item.note)
+                put("photo", item.photo)
+                put("cutout", item.cutout)
+                put("uses", item.uses)
+                put("retired_at", item.retiredAt)
+                put("created_at", item.createdAt)
+            },
+            SQLiteDatabase.CONFLICT_REPLACE,
+        )
+    }
+
+    private fun putStock(db: SQLiteDatabase, stock: Stock) {db.insertWithOnConflict(
             "stocks",
             null,
             ContentValues().apply {
@@ -692,7 +780,7 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
     companion object {
         /** 应用私有目录下的文件，`getDatabasePath` 拼出完整路径。 */
         const val NAME = "ledger.db"
-        const val VERSION = 5
+        const val VERSION = 6
 
         private val json = Json { ignoreUnknownKeys = true }
         private val historySerializer = ListSerializer(BalanceChange.serializer())
@@ -705,6 +793,7 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
             "imports",
             "wallets",
             "projects",
+            "items",
             "ignored_duplicates",
             "ignored_repayments",
             "stocks",

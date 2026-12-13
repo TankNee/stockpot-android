@@ -211,4 +211,14 @@ class ToolContext(
     val rates: () -> cn.neeto.stockpot.core.model.Rates,
     /** 搜索服务配置，联网工具用得上 */
     val settings: () -> AiSettings,
+    /**
+     * 这一轮用户带上来的图片（本地路径，最后一张）。
+     * AI 加物品时用它当照片——用户拍了张新键盘说「加进来」，不用再问他要图。
+     */
+    val latestPhoto: () -> String? = { null },
+    /**
+     * 把一张本地图片做成物品图：落盘原图 + 生成白边展示图，返回（原图, 展示图）文件名。
+     * 不接就说明这个版本没法从 AI 这边存图。
+     */
+    val itemPhoto: (suspend (itemId: String, path: String) -> Pair<String, String>?)? = null,
 )

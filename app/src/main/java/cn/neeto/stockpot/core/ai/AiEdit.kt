@@ -4,6 +4,9 @@ import cn.neeto.stockpot.core.data.EntryInput
 import cn.neeto.stockpot.core.data.Fmt
 import cn.neeto.stockpot.core.data.LedgerOps
 import cn.neeto.stockpot.core.model.CategoryDef
+import cn.neeto.stockpot.core.model.Item
+import cn.neeto.stockpot.core.model.ItemKind
+import cn.neeto.stockpot.core.model.ItemStatus
 import cn.neeto.stockpot.core.model.Kind
 import cn.neeto.stockpot.core.model.Ledger
 import cn.neeto.stockpot.core.model.Project
@@ -57,6 +60,9 @@ object AiEdits {
     val ENTITY_CATEGORY = "category"
     val ENTITY_RULE = "rule"
 
+    /** 物品：实物资产 */
+    val ENTITY_ITEM = "item"
+
     /** 退款配对：把一条退款抵到某笔支出上 */
     val ENTITY_REFUND = "refund"
 
@@ -100,6 +106,16 @@ object AiEdits {
             FieldSpec("category", "分类", "餐饮/咖啡"),
         )
 
+        ENTITY_ITEM -> listOf(
+            FieldSpec("name", "名称", "MacBook Pro"),
+            FieldSpec("kind", "类型", "数码 / 家电 / 家具 / 服饰 / 出行 / 兴趣 / 书籍 / 其他"),
+            FieldSpec("price", "买入价（元）", "16999"),
+            FieldSpec("boughtAt", "购入日期", "2026-11-20"),
+            FieldSpec("status", "状态", "使用中 / 闲置 / 已退役 / 愿望"),
+            FieldSpec("uses", "用过次数", "0"),
+            FieldSpec("note", "备注", ""),
+        )
+
         // 退款配对改的是「两条记录之间的关系」，没有单字段可填，确认页只显示对照
         ENTITY_REFUND -> emptyList()
 
@@ -113,6 +129,7 @@ object AiEdits {
         ENTITY_CATEGORY -> "分类"
         ENTITY_RULE -> "规则"
         ENTITY_REFUND -> "退款"
+        ENTITY_ITEM -> "物品"
         else -> entity
     }
 
@@ -133,6 +150,9 @@ object AiEdits {
         ENTITY_RULE -> if (edit.isAdd) "（还没有这条规则）" else ruleOf(ledger, edit)
             ?.let { "关键词「${it.pattern}」→ ${it.category}" } ?: "（找不到这条规则）"
 
+        ENTITY_ITEM -> if (edit.isAdd) "（还没有这件物品）" else
+            itemOf(ledger, edit)?.let(::itemLine) ?: "（找不到这件物品）"
+
         ENTITY_REFUND -> refundLine(ledger, edit)
         else -> ""
     }
@@ -150,6 +170,8 @@ object AiEdits {
             }
 
             ENTITY_RULE -> "关键词「${edit.fields["pattern"].orEmpty()}」→ ${edit.fields["category"].orEmpty()}"
+
+            ENTITY_ITEM -> itemLine(itemFromFields(edit))
 
             ENTITY_REFUND -> if (edit.isDelete) {
                 "（解除退款关联）"
@@ -169,11 +191,82 @@ object AiEdits {
         ENTITY_CATEGORY -> applyCategory(ledger, edit)
         ENTITY_RULE -> applyRule(ledger, edit)
         ENTITY_REFUND -> applyRefund(ledger, edit)
+        ENTITY_ITEM -> applyItem(ledger, edit)
         else -> ledger
     }
 
-    /* ------------------------------ 账目 ------------------------------ */
+    /* ------------------------------ 物品 ------------------------------ */
 
+    private fun itemOf(ledger: Ledger, edit: AiEdit): Item? =
+        ledger.items.firstOrNull { it.id == edit.targetId }
+
+    /**
+     * 物品的增删改。
+     *
+     * 图片文件名也走 fields 传：「AI 加物品」时照片是这一轮的附件，工具那边
+     * 会先把它处理成原图 + 白边图、把两个文件名塞进 fields，应用时一起落库。
+     */
+    private fun applyItem(ledger: Ledger, edit: AiEdit): Ledger = when {
+        edit.isAdd -> ledger.copy(items = LedgerOps.addItem(ledger.items, itemFromFields(edit)).first)
+        edit.isDelete -> ledger.copy(items = LedgerOps.deleteItem(ledger.items, edit.targetId))
+        else -> {
+            val old = itemOf(ledger, edit) ?: return ledger
+            val next = itemFromFields(edit).copy(
+                id = old.id,
+                // 没重拍就沿用原来的图，别把已有照片清掉
+                photo = edit.fields["photo"] ?: old.photo,
+                cutout = edit.fields["cutout"] ?: old.cutout,
+                createdAt = old.createdAt,
+                retiredAt = edit.fields["retiredAt"] ?: old.retiredAt,
+            )
+            ledger.copy(items = LedgerOps.updateItem(ledger.items, next))
+        }
+    }
+
+    private fun itemFromFields(edit: AiEdit): Item = Item(
+        id = edit.targetId,
+        name = edit.fields["name"].orEmpty(),
+        kind = itemKindOf(edit.fields["kind"]),
+        price = amountCents(edit.fields["price"]) ?: 0,
+        boughtAt = edit.fields["boughtAt"].orEmpty(),
+        status = itemStatusOf(edit.fields["status"]),
+        note = edit.fields["note"].orEmpty(),
+        photo = edit.fields["photo"].orEmpty(),
+        cutout = edit.fields["cutout"].orEmpty(),
+        uses = edit.fields["uses"]?.trim()?.toIntOrNull() ?: 0,
+        retiredAt = edit.fields["retiredAt"].orEmpty(),
+        createdAt = edit.fields["createdAt"].orEmpty(),
+    )
+
+    private fun itemLine(item: Item): String = listOfNotNull(
+        item.name.ifBlank { "未命名" },
+        Fmt.yuan(item.price),
+        item.boughtAt.ifEmpty { null },
+        cn.neeto.stockpot.core.item.ItemMath.kindLabel(item.kind),
+        cn.neeto.stockpot.core.item.ItemMath.statusLabel(item.status),
+    ).joinToString(" · ")
+
+    /** 类型接受中英文：模型有时候写「数码」有时候写 digital，两种都认 */
+    private fun itemKindOf(raw: String?): String = when (raw?.trim()?.lowercase()) {
+        "digital", "数码", "电子", "电子产品" -> ItemKind.DIGITAL
+        "home", "家电", "家用电器" -> ItemKind.HOME
+        "furniture", "家具" -> ItemKind.FURNITURE
+        "clothing", "服饰", "衣服" -> ItemKind.CLOTHING
+        "transport", "出行", "交通" -> ItemKind.TRANSPORT
+        "hobby", "兴趣", "爱好" -> ItemKind.HOBBY
+        "book", "书籍", "书" -> ItemKind.BOOK
+        else -> ItemKind.OTHER
+    }
+
+    private fun itemStatusOf(raw: String?): String = when (raw?.trim()?.lowercase()) {
+        "in_use", "使用中", "在用" -> ItemStatus.IN_USE
+        "idle", "闲置" -> ItemStatus.IDLE
+        "retired", "已退役", "退役", "卖掉" -> ItemStatus.RETIRED
+        "wish", "愿望", "想买" -> ItemStatus.WISH
+        else -> ItemStatus.IN_USE
+    }
+
+    /* ------------------------------ 账目 ------------------------------ */
     private fun applyEntry(ledger: Ledger, edit: AiEdit): Ledger = when {
         edit.isAdd -> LedgerOps.withEntry(ledger, LedgerOps.entry(entryInput(ledger, edit)))
         edit.isDelete -> LedgerOps.deleteEntry(ledger, entryOf(ledger, edit)?.id.orEmpty())

@@ -23,7 +23,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +51,9 @@ import cn.neeto.stockpot.ui.components.GhostButton
 import cn.neeto.stockpot.ui.components.PrimaryButton
 import cn.neeto.stockpot.ui.components.PotCard
 import cn.neeto.stockpot.ui.components.SectionTitle
+import cn.neeto.stockpot.ui.components.Segmented
+import cn.neeto.stockpot.ui.components.Haptic
+import cn.neeto.stockpot.ui.components.rememberHaptics
 import cn.neeto.stockpot.ui.theme.LocalPotColors
 import cn.neeto.stockpot.ui.theme.MoneyStyle
 
@@ -57,12 +64,81 @@ private data class KindTotal(val kind: String, val label: String, val total: Lon
 
 @Composable
 fun AssetsScreen(
+    vm: cn.neeto.stockpot.ui.PotViewModel,
     ledger: Ledger,
     /** 还在读库/等第一轮同步时别摆空状态，见 [LedgerPhase] */
     phase: LedgerPhase,
     stockValue: Long,
     stockPnl: Long,
     stockAccountCount: Int,
+    /** 物品总值里「算进净资产」的那部分（设置里关掉就是 0） */
+    itemValue: Long,
+    itemCostMode: String,
+    onOpenStocks: () -> Unit,
+    onAdd: () -> Unit,
+    onOpenWallet: (Wallet?) -> Unit,
+    onOpenItemSettings: () -> Unit,
+) {
+    val colors = LocalPotColors.current
+    var pane by rememberSaveable { mutableStateOf(PANE_FUNDS) }
+    var adding by remember { mutableStateOf(false) }
+    var openItemId by remember { mutableStateOf<String?>(null) }
+
+    Column(Modifier.fillMaxWidth()) {
+        // 资金 / 物品：钱和东西是两套账，用一栏切换分开放，
+        // 免得「净资产」里混进一堆球鞋和相机
+        Segmented(
+            options = listOf(PANE_FUNDS to "资金", PANE_ITEMS to "物品"),
+            selected = pane,
+            onSelect = { pane = it },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+        )
+        when (pane) {
+            PANE_ITEMS -> ItemsContent(
+                items = ledger.items,
+                costMode = itemCostMode,
+                onAdd = { adding = true },
+                onOpen = { openItemId = it.id },
+                onOpenSettings = onOpenItemSettings,
+            )
+            else -> FundsContent(
+                ledger = ledger,
+                phase = phase,
+                stockValue = stockValue,
+                stockPnl = stockPnl,
+                stockAccountCount = stockAccountCount,
+                itemValue = itemValue,
+                onOpenStocks = onOpenStocks,
+                onAdd = onAdd,
+                onOpenWallet = onOpenWallet,
+            )
+        }
+    }
+
+    if (adding) {
+        ItemEditorSheet(vm = vm, item = null, onDismiss = { adding = false })
+    }
+    val open = openItemId?.let { id -> ledger.items.firstOrNull { it.id == id } }
+    if (open != null) {
+        ItemDetailSheet(
+            vm = vm,
+            item = open,
+            onDismiss = { openItemId = null },
+            onEdit = { openItemId = null },
+        )
+    }
+}
+
+@Composable
+private fun FundsContent(
+    ledger: Ledger,
+    phase: LedgerPhase,
+    stockValue: Long,
+    stockPnl: Long,
+    stockAccountCount: Int,
+    itemValue: Long,
     onOpenStocks: () -> Unit,
     onAdd: () -> Unit,
     onOpenWallet: (Wallet?) -> Unit,
@@ -73,16 +149,19 @@ fun AssetsScreen(
     // 关掉「计入总资产」的账户仍留在列表里，但不参与净资产和构成，只当备注看
     val counted = wallets.filter { it.countInAssets }
     val walletNet = remember(counted) { counted.sumOf { it.signedBalance() } }
-    val net = walletNet + stockValue
-    val assets = remember(counted) { counted.filter { !isLiability(it) }.sumOf { it.signedBalance() } } + stockValue
+    // 物品默认不进净资产：球鞋二手价说不清，把它们混进「我有多少钱」会让这个数不可信。
+    // 想算进去的人去设置里打开。
+    val net = walletNet + stockValue + itemValue
+    val assets = remember(counted) { counted.filter { !isLiability(it) }.sumOf { it.signedBalance() } } +
+        stockValue + itemValue
     val debts = remember(counted) { counted.filter { isLiability(it) }.sumOf { it.signedBalance() } }
     val entryNet = remember(ledger.entries) { LedgerMath.allTimeNet(ledger.entries) }
 
     // 一张环形图那种「按类型分」的口径，只统计资产侧，负债不进占比
     val kindOptions = remember(wallets) { walletKindOptions(wallets) }
-    val kindTotals = remember(counted, kindOptions, stockValue) {
+    val kindTotals = remember(counted, kindOptions, stockValue, itemValue) {
         val positive = counted.filter { !isLiability(it) }.groupBy { it.kind }
-        val base = (positive.values.sumOf { list -> list.sumOf { it.balance } } + stockValue)
+        val base = (positive.values.sumOf { list -> list.sumOf { it.balance } } + stockValue + itemValue)
             .coerceAtLeast(1L)
         val walletRows = kindOptions.mapNotNull { (kind, label) ->
             val total = positive[kind]?.sumOf { it.balance } ?: 0L
@@ -93,7 +172,12 @@ fun AssetsScreen(
         } else {
             walletRows
         }
-        withStock.sortedByDescending { it.total }
+        val withItems = if (itemValue > 0) {
+            withStock + KindTotal("items", "物品", itemValue, itemValue.toFloat() / base)
+        } else {
+            withStock
+        }
+        withItems.sortedByDescending { it.total }
     }
 
     val groups = remember(wallets, kindOptions) {
@@ -117,7 +201,7 @@ fun AssetsScreen(
         LedgerLoading(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
     } else {
         LazyColumn(
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 108.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 108.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "hero", contentType = "card") {
@@ -132,10 +216,11 @@ fun AssetsScreen(
                     )
                     Spacer(Modifier.height(5.dp))
                     Text(
-                        text = if (stockAccountCount > 0) {
-                            "${wallets.size} 个账户 + ${stockAccountCount} 个股票账户 · 余额与持仓自己维护"
-                        } else {
-                            "${wallets.size} 个账户 · 余额手动维护，不随账目自动变"
+                        text = buildString {
+                            append("${wallets.size} 个账户")
+                            if (stockAccountCount > 0) append(" + ${stockAccountCount} 个股票账户")
+                            append(" · 余额手动维护，不随账目自动变")
+                            if (itemValue > 0) append(" · 含物品 ${Fmt.yuan(itemValue)}")
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.ink3,

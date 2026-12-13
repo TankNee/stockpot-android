@@ -9,4 +9,6 @@
     <files-path name="updates_internal" path="updates/" />
     <!-- 诊断日志：只有用户点「导出」时才临时授权给分享目标，别的应用拿不到 -->
     <cache-path name="diag" path="diag/" />
+    <!-- 拍物品照片的临时文件：相机 App 只拿到这一个 uri 的写权限，拍完就搬进 items/ -->
+    <cache-path name="shots" path="shots/" />
 </paths>

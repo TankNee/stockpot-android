@@ -116,6 +116,10 @@ class AiEngine(
     /** 记忆：跨对话留下来的一几句事实 */
     private val memoryStore: AiMemoryStore? = null,
     /**
+     * 把一张图做成物品图（原图 + 白边展示图）。AI 加物品时用，
+     * 界面那边的编辑页走的是同一套处理。
+     */
+    private val itemPhoto: (suspend (itemId: String, path: String) -> Pair<String, String>?)? = null,    /**
      * 一次问答期间把进程按住（起前台服务）。应用退到后台时系统会把 cached 进程冻住，
      * 正在读的那条流就停在那儿，回来时全超时——那才叫「一进后台对话就挂」。
      */
@@ -161,9 +165,14 @@ class AiEngine(
     /** 这两样在会话里不持久化，重启后从界面消息重建 */
     private var wireHistory: MutableList<WireMessage> = mutableListOf()
 
+    /** 这一轮用户带上来的图片路径：AI 加物品时当照片用 */
+    private var roundPhotos: List<String> = emptyList()
+
     private val ctx = ToolContext(
         ledger = { pendingLedger() },
         stage = { edit -> addPending(edit) },
+        latestPhoto = { roundPhotos.lastOrNull() },
+        itemPhoto = itemPhoto,
         memory = memoryStore?.let { store ->
             AiMemoryAccess(
                 list = { store.state.value },
@@ -253,6 +262,9 @@ class AiEngine(
                 "\n\n【附件：${att.name}】\n```\n$body\n```"
             }
         val images = attachments.filter { it.isImage }.mapNotNull { AiFiles.dataUrl(it.path) }
+        // 工具里要拿到这一轮的图片：用户拍了张东西说「加进来」，模型调用 add_item
+        // 时不用再问一句「图片在哪」，直接拿最后这张当照片
+        roundPhotos = attachments.filter { it.isImage }.map { it.path }
         wireHistory += WireMessage(
             role = "user",
             content = trimmed + fileText + "\n\n" + runtimeSnapshot(),
@@ -835,6 +847,9 @@ class AiEngine(
             appendLine("- 账本里查得到的事，不要上网搜；账本里没有的（行情、政策、汇率）才用 web_search。")
             appendLine("- 你能改账本：记一笔、改一笔、删一笔；账户、项目、分类、规则的增删改；" +
                 "还能把账归到项目、改「不计入合计/收起」标记、把退款抵到某笔支出上。**只有用户明确要求时才动手**。")
+            appendLine("- **物品**（实物资产：相机、电脑、家电、球鞋…）：list_items 看清单和每天成本，" +
+                "add_item/update_item/delete_item 增删改。用户发了一张照片说「把这个记进来」时，" +
+                "add_item 默认用那张图当照片，并在本机抠成白边展示图——不用问他要图。")
             appendLine("- 所有改动都会先进「待确认箱」，用户在页面上点「应用」之后才真的写进账本。")
             appendLine("  所以你要说的是「已经准备好，去页面上确认」，**不要说「改好了」**——你还没有改。")
             appendLine("- 记账用 add_entry：金额按元，日期不传就是今天。改和删要先 search_entries 拿到 [#短id]，再拿着它去改。")
@@ -907,6 +922,7 @@ class AiEngine(
         }
         tools += loadSkillTool(settings.skills)
         tools += WriteTools.all(ctx)
+        tools += ItemTools.all(ctx)
         ctx.memory?.let { tools += MemoryTools.all(it) }
         tools += hub.tools(settings.mcpServers)
         return tools

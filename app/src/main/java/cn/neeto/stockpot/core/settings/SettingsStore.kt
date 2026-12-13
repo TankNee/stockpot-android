@@ -25,6 +25,16 @@ data class AppSettings(
     val iconStyle: String = AppIcon.DEFAULT_STYLE,
     /** 给图形加圆形遮罩：图形缩进圆里，被系统主题强制圆形裁剪时不会切到边 */
     val iconMask: Boolean = AppIcon.DEFAULT_MASK,
+    /** 物品展示图的白边粗细（处理后图片的像素），0 就是不加白边 */
+    val itemEdge: Int = 12,
+    /** 物品抠图的背景容差：越大抠得越狠，也越容易把浅色物品啃掉一块 */
+    val itemTolerance: Int = 46,
+    /** 展示图底色：transparent 透明 / white 白 */
+    val itemBackdrop: String = "transparent",
+    /** 卡片上那一行成本按什么摊：day 每天 / use 每次 */
+    val itemCostMode: String = "day",
+    /** 物品总值要不要算进资产页的净资产 */
+    val itemCountInAssets: Boolean = false,
 ) {
     companion object {
         val DEFAULT_SERVER: String = BuildConfig.DEFAULT_SERVER
@@ -45,6 +55,11 @@ class SettingsStore(context: Context) {
             serverUrl = readServer(),
             iconStyle = prefs.getString("iconStyle", AppIcon.DEFAULT_STYLE) ?: AppIcon.DEFAULT_STYLE,
             iconMask = prefs.getBoolean("iconMask", AppIcon.DEFAULT_MASK),
+            itemEdge = prefs.getInt("itemEdge", 12).coerceIn(0, 40),
+            itemTolerance = prefs.getInt("itemTolerance", 46).coerceIn(0, 120),
+            itemBackdrop = prefs.getString("itemBackdrop", "transparent") ?: "transparent",
+            itemCostMode = prefs.getString("itemCostMode", "day") ?: "day",
+            itemCountInAssets = prefs.getBoolean("itemCountInAssets", false),
         ),
     )
     val state: StateFlow<AppSettings> = _state.asStateFlow()
@@ -93,8 +108,36 @@ class SettingsStore(context: Context) {
         return AppIcon.apply(appContext, _state.value.iconStyle, on)
     }
 
-    private fun readWords(): Set<String> {
-        // 没存过（首次安装）用默认全开；存过空串就是用户主动全关了，别又给他打开
+    fun setItemEdge(px: Int) {
+        val value = px.coerceIn(0, 40)
+        prefs.edit().putInt("itemEdge", value).apply()
+        _state.value = _state.value.copy(itemEdge = value)
+    }
+
+    fun setItemTolerance(value: Int) {
+        val clean = value.coerceIn(0, 120)
+        prefs.edit().putInt("itemTolerance", clean).apply()
+        _state.value = _state.value.copy(itemTolerance = clean)
+    }
+
+    fun setItemBackdrop(id: String) {
+        val clean = if (id == "white") "white" else "transparent"
+        prefs.edit().putString("itemBackdrop", clean).apply()
+        _state.value = _state.value.copy(itemBackdrop = clean)
+    }
+
+    fun setItemCostMode(id: String) {
+        val clean = if (id == "use") "use" else "day"
+        prefs.edit().putString("itemCostMode", clean).apply()
+        _state.value = _state.value.copy(itemCostMode = clean)
+    }
+
+    fun setItemCountInAssets(on: Boolean) {
+        prefs.edit().putBoolean("itemCountInAssets", on).apply()
+        _state.value = _state.value.copy(itemCountInAssets = on)
+    }
+
+    private fun readWords(): Set<String> {// 没存过（首次安装）用默认全开；存过空串就是用户主动全关了，别又给他打开
         val raw = prefs.getString("swapWords", null) ?: return SwapRule.defaultWords
         return raw.split(SEP).filter { it.isNotBlank() }.toSet()
     }

@@ -2,6 +2,7 @@ package cn.neeto.stockpot.ui
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -20,11 +21,16 @@ import cn.neeto.stockpot.core.importer.ImportEngine
 import cn.neeto.stockpot.core.importer.ImportOutcome
 import cn.neeto.stockpot.core.importer.ImportPreview
 import cn.neeto.stockpot.core.importer.ParsedBill
+import cn.neeto.stockpot.core.item.CutoutSpec
+import cn.neeto.stockpot.core.item.ItemBackdrop
+import cn.neeto.stockpot.core.item.ItemFiles
+import cn.neeto.stockpot.core.item.LocalItemCutout
 import cn.neeto.stockpot.core.model.Candle
 import cn.neeto.stockpot.core.model.CategoryDef
 import cn.neeto.stockpot.core.model.CurvePoint
 import cn.neeto.stockpot.core.model.Entry
 import cn.neeto.stockpot.core.model.Holding
+import cn.neeto.stockpot.core.model.Item
 import cn.neeto.stockpot.core.model.Ledger
 import cn.neeto.stockpot.core.model.Market
 import cn.neeto.stockpot.core.model.Project
@@ -288,6 +294,123 @@ class PotViewModel(app: Application) : AndroidViewModel(app) {
         }
         return linked
     }
+
+    /* ------------------------------ 物品 ------------------------------ */
+
+    fun newItemId(): String = LedgerOps.newId("item")
+
+    /** 新建一件物品，返回真正的 id（名字为空时返回空串）。 */
+    fun createItem(draft: Item): String {
+        var created = ""
+        store.update { current ->
+            val (items, id) = LedgerOps.addItem(current.items, draft)
+            created = id
+            current.copy(items = items)
+        }
+        return created
+    }
+
+    fun updateItem(item: Item) = store.update {
+        it.copy(items = LedgerOps.updateItem(it.items, item))
+    }
+
+    fun deleteItem(id: String) {
+        val item = store.data.value.items.firstOrNull { it.id == id }
+        store.update { it.copy(items = LedgerOps.deleteItem(it.items, id)) }
+        if (item != null) {
+            // 图跟着走：账本里已经没这条了，留一份文件在磁盘上纯属垃圾
+            viewModelScope.launch(Dispatchers.IO) {
+                ItemFiles.delete(getApplication(), item.photo, item.cutout)
+            }
+        }
+    }
+
+    /** 新建到一半取消了：把已经落盘的那两张图删掉，别在 items/ 里留孤儿文件 */
+    fun discardItemImages(itemId: String, photo: String, cutout: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            ItemFiles.delete(getApplication(), photo, cutout)
+        }
+    }
+
+    /** 加一次使用：按次摊成本靠它 */
+    fun bumpItemUse(id: String, delta: Int = 1) = store.update { ledger ->
+        ledger.copy(
+            items = ledger.items.map {
+                if (it.id == id) it.copy(uses = (it.uses + delta).coerceAtLeast(0)) else it
+            },
+        )
+    }
+
+    /** 设置里那几项换成出图参数 */
+    fun itemCutoutSpec(): CutoutSpec {
+        val p = settings.state.value
+        return CutoutSpec(
+            edgePx = p.itemEdge,
+            tolerance = p.itemTolerance,
+            backdrop = if (p.itemBackdrop == "white") ItemBackdrop.WHITE else ItemBackdrop.TRANSPARENT,
+        )
+    }
+
+    /**
+     * 把相册/相机给的那张图读进内存、按长边压好、落盘成原图。
+     * 返回内存里那份 bitmap，编辑页拿它立刻生成展示图，不用再读一遍磁盘。
+     */
+    suspend fun importItemPhoto(itemId: String, uri: Uri): Result<Bitmap> = withContext(Dispatchers.IO) {
+        runCatching {
+            val raw = getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
+                BitmapFactory.decodeStream(input)
+            } ?: error("这张图读不出来")
+            val scaled = ItemFiles.scaleTo(raw, 1600)
+            ItemFiles.saveSource(getApplication(), itemId, scaled)
+            scaled
+        }
+    }
+
+    /**
+     * AI 加物品用：把附件里的那张图读出来、存成原图、生成白边展示图，
+     * 返回（原图, 展示图）的文件名。图和界面里加一件走的是同一条管线。
+     */
+    suspend fun prepareItemPhoto(itemId: String, path: String): Pair<String, String>? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val raw = BitmapFactory.decodeFile(path) ?: return@runCatching null
+                val scaled = ItemFiles.scaleTo(raw, 1600)
+                val photo = ItemFiles.saveSource(getApplication(), itemId, scaled)
+                val card = LocalItemCutout.render(scaled, itemCutoutSpec()).getOrNull()
+                val cutout = if (card != null) ItemFiles.saveCard(getApplication(), itemId, card) else ""
+                photo to cutout
+            }.getOrNull()
+        }
+
+    /** 生成白边展示图并落盘，返回（图, 文件名）。
+     * 放 IO：一张 900px 的图要算几百毫秒；旧的那张顺手删掉，磁盘上只留一份。
+     */
+    suspend fun makeItemCard(
+        itemId: String,
+        source: Bitmap,
+        spec: CutoutSpec = itemCutoutSpec(),
+    ): Result<Pair<Bitmap, String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val card = LocalItemCutout.render(source, spec).getOrThrow()
+            val old = store.data.value.items.firstOrNull { it.id == itemId }?.cutout.orEmpty()
+            val name = ItemFiles.saveCard(getApplication(), itemId, card)
+            if (old.isNotEmpty() && old != name) ItemFiles.delete(getApplication(), old)
+            card to name
+        }
+    }
+
+    /** 卡片上那一行成本的字样，跟着设置走 */
+    fun itemCostMode(): String = settings.state.value.itemCostMode
+
+    fun setItemEdge(px: Int) = settings.setItemEdge(px)
+
+    fun setItemTolerance(value: Int) = settings.setItemTolerance(value)
+
+    fun setItemBackdrop(id: String) = settings.setItemBackdrop(id)
+
+    fun setItemCostMode(id: String) = settings.setItemCostMode(id)
+
+    fun setItemCountInAssets(on: Boolean) = settings.setItemCountInAssets(on)
 
     /* ------------------------------ 分类 ------------------------------ */
 
@@ -575,6 +698,8 @@ class PotViewModel(app: Application) : AndroidViewModel(app) {
             // AI 改账走的是和界面同一条路：立刻落盘、立刻同步，撤销/云同步都照常
             ledgerWriter = { next -> store.update { next } },
             memoryStore = pot.aiMemory,
+            // AI 加物品时把附件里的照片做成物品图：和编辑页同一条处理管线
+            itemPhoto = { itemId, path -> prepareItemPhoto(itemId, path) },
             keepRunning = { on ->
                 if (on) AiRunService.start(getApplication()) else AiRunService.stop(getApplication())
             },

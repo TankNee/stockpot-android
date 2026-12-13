@@ -138,6 +138,64 @@ data class Project(
     val icon: String = "",
 )
 
+/** 物品类型。存字符串，和分类一样不做成枚举——加一类不用动库结构。 */
+object ItemKind {
+    const val DIGITAL = "digital"
+    const val HOME = "home"
+    const val CLOTHING = "clothing"
+    const val FURNITURE = "furniture"
+    const val TRANSPORT = "transport"
+    const val HOBBY = "hobby"
+    const val BOOK = "book"
+    const val OTHER = "other"
+}
+
+object ItemStatus {
+    /** 天天在用 */
+    const val IN_USE = "in_use"
+
+    /** 闲置：还在，但这阵子没怎么碰 */
+    const val IDLE = "idle"
+
+    /** 已退役：卖掉了、坏了、送人了，不再算持有成本 */
+    const val RETIRED = "retired"
+
+    /** 愿望清单：还没买，用来算「买下来每天多少钱」 */
+    const val WISH = "wish"
+}
+
+/**
+ * 一件实物资产。
+ *
+ * 和账户的区别：账户是「有多少钱」，物品是「买了什么、每天摊下来多少钱」。
+ * 价格是**分**；图片只存文件名，真图躺在 `filesDir/items/`，同步的是账本 JSON，
+ * 不把几 MB 的照片塞进去。
+ */
+@Serializable
+@Immutable
+data class Item(
+    val id: String,
+    val name: String,
+    /** 见 [ItemKind] */
+    val kind: String = ItemKind.OTHER,
+    /** 分 */
+    val price: Long = 0,
+    /** `YYYY-MM-DD`；愿望清单可以留空 */
+    val boughtAt: String = "",
+    /** 见 [ItemStatus] */
+    val status: String = ItemStatus.IN_USE,
+    val note: String = "",
+    /** 原图文件名 */
+    val photo: String = "",
+    /** 白边展示图文件名（抠图 + 白边那版） */
+    val cutout: String = "",
+    /** 用了几次。按次摊成本时用它 */
+    val uses: Int = 0,
+    /** 退役/处置日期 */
+    val retiredAt: String = "",
+    val createdAt: String = "",
+)
+
 /**
  * 余额改过一次的记录。账户余额是手填的，改完之后只看得见最后一个数，
  * 想不起来「上次填的是多少」——尤其是填错一位小数点的时候。
@@ -196,6 +254,8 @@ data class Ledger(
     val wallets: List<Wallet> = emptyList(),
     val projects: List<Project> = emptyList(),
     val rules: List<Rule> = emptyList(),
+    /** 实物资产（物品页）。图片文件不在账本里，只记文件名 */
+    val items: List<Item> = emptyList(),
     val ignoredDuplicates: List<String> = emptyList(),
     val ignoredRepayments: List<String> = emptyList(),
     /** 股票池与券商账户，结构对着桌面端的 stockpot.json */
@@ -426,6 +486,9 @@ fun Ledger.normalized(): Ledger {
                 .distinctBy { it.id + "\u0000" + it.pattern + "\u0000" + it.category }
         },
         wallets = wallets.map { if (it.kind == "credit" && it.balance > 0) it.copy(balance = -it.balance) else it },
+        // 物品：id 空的行留不住（列表 key 会撞），同名同价的重复项只留一条
+        items = items.filter { it.id.isNotEmpty() && it.name.isNotBlank() }
+            .distinctBy { it.id },
         stockAccounts = keptAccounts,
         schemaVersion = Ledger.SCHEMA_VERSION,
     )

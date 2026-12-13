@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.FormatShapes
 import androidx.compose.material.icons.outlined.Label
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -123,6 +124,7 @@ fun SettingsScreen(
     onOpenData: () -> Unit,
     onOpenTheme: () -> Unit,
     onOpenAi: () -> Unit,
+    onOpenItems: () -> Unit,
 ) {
     val colors = LocalPotColors.current
     val context = LocalContext.current
@@ -278,6 +280,13 @@ fun SettingsScreen(
                     SectionTitle("账本")
                 }
                 SettingsRow(
+                    title = "物品",
+                    subtitle = itemHint(ledger),
+                    icon = Icons.Outlined.Inventory2,
+                    onClick = onOpenItems,
+                )
+                Hairline(Modifier.padding(start = 16.dp))
+                SettingsRow(
                     title = "分类管理",
                     subtitle = "${ledger.categories.count { it.parent.isEmpty() }} 个分组 · ${ledger.categories.size} 个分类",
                     icon = Icons.Outlined.Category,
@@ -409,6 +418,14 @@ fun SettingsScreen(
 /** 设置页那一行的小字：把「现在开了几条规则」说清楚，不用点进去也知道有没有开。 */
 private fun titleSwapHint(wordCount: Int): String =
     if (wordCount == 0) "已全部关闭 · 美团、淘宝闪购这类条目的标题可以换回来" else "扫描并交换标题与备注 · ${wordCount} 个关键词已启用"
+
+/** 物品那一行的小字：几件、每天多少钱，一眼看出这栏有没有东西。 */
+private fun itemHint(ledger: cn.neeto.stockpot.core.model.Ledger): String {
+    val items = ledger.items
+    if (items.isEmpty()) return "还没有登记 · 白边展示图、每天成本都在这儿设"
+    val daily = cn.neeto.stockpot.core.item.ItemMath.totalDailyCost(items)
+    return "${items.size} 件 · 每天 ${cn.neeto.stockpot.core.data.Fmt.yuan(daily)} · 白边图与成本口径"
+}
 
 /**
  * 设置页最上面的「我」：头像、昵称、邮箱，右边一个箭头进账号页。

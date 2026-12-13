@@ -4,6 +4,7 @@ import cn.neeto.stockpot.core.model.BalanceChange
 import cn.neeto.stockpot.core.model.CategoryDef
 import cn.neeto.stockpot.core.model.Entry
 import cn.neeto.stockpot.core.model.Holding
+import cn.neeto.stockpot.core.model.Item
 import cn.neeto.stockpot.core.model.Kind
 import cn.neeto.stockpot.core.model.Ledger
 import cn.neeto.stockpot.core.model.Project
@@ -768,6 +769,26 @@ object LedgerOps {
     fun detach(ledger: Ledger, ids: Set<String>): Ledger = ledger.copy(
         entries = ledger.entries.map { if (it.id in ids) it.copy(projectId = "") else it },
     )
+
+    /* ------------------------------ 物品 ------------------------------ */
+
+    /** 新建一件物品。名字空的就不建；返回新列表和新 id。 */
+    fun addItem(items: List<Item>, draft: Item): Pair<List<Item>, String> {
+        val clean = draft.name.trim()
+        if (clean.isEmpty()) return items to ""
+        val item = draft.copy(
+            id = draft.id.ifBlank { newId("item") },
+            name = clean,
+            createdAt = draft.createdAt.ifBlank { Fmt.stamp() },
+        )
+        return (items + item) to item.id
+    }
+
+    fun updateItem(items: List<Item>, item: Item): List<Item> =
+        items.map { if (it.id == item.id) item else it }
+
+    /** 删物品时图片文件由调用方清（这里只动账本数据）。 */
+    fun deleteItem(items: List<Item>, id: String): List<Item> = items.filterNot { it.id == id }
 
     /* ------------------------------ 钱包 ------------------------------ */
 
