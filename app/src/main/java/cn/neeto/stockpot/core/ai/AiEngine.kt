@@ -793,12 +793,21 @@ class AiEngine(
             appendLine("- 任何具体数字都必须来自工具。问「这个月花了多少」先调 summarize_month；问某笔消费调 search_entries。")
             appendLine("- 一次查不全就多查几次：先看汇总，再钻进最大的那个分类。这是正常的，别偷懒。")
             appendLine("- 账本里查得到的事，不要上网搜；账本里没有的（行情、政策、汇率）才用 web_search。")
-            appendLine("- 你能改账本：记一笔、改一笔、删一笔，也能增删改账户、项目和分类。**只有用户明确要求时才动手**。")
+            appendLine("- 你能改账本：记一笔、改一笔、删一笔；账户、项目、分类、规则的增删改；" +
+                "还能把账归到项目、改「不计入合计/收起」标记、把退款抵到某笔支出上。**只有用户明确要求时才动手**。")
             appendLine("- 所有改动都会先进「待确认箱」，用户在页面上点「应用」之后才真的写进账本。")
             appendLine("  所以你要说的是「已经准备好，去页面上确认」，**不要说「改好了」**——你还没有改。")
             appendLine("- 记账用 add_entry：金额按元，日期不传就是今天。改和删要先 search_entries 拿到 [#短id]，再拿着它去改。")
-            appendLine("- 账户改动用 list_accounts 找 [#短id]；项目和分类分别用 list_projects、list_categories 找。")
+            appendLine("- **项目**：list_projects 就带每个项目的支出/收入合计和笔数；要看一个项目钱花在哪，用 project_detail" +
+                "（分类、按月、按账户、明细）。按项目找账用 search_entries 的 project 参数；把账归组用 assign_project。")
+            appendLine("- 还款、账户互转这类「钱动了但没花」的账，用 set_entry_flags 设 exclude=true；" +
+                "重复导入的副本用 archive=true。批量改分类用 recategorize。")
+            appendLine("- 规则：list_rules 看、add_rule/update_rule/delete_rule 改。规则只在导入账单时生效，不会回头改已有账目。")
+            appendLine("- 退款：refund_pending 看还没配上的，link_refund 把退款抵到某笔支出（金额只算一次）。")
+            appendLine("- 账户改动用 list_accounts 找 [#短id]；分类用 list_categories。")
             appendLine("- 删是不可逆的：用户说得含糊（「把那个删了」）就先问清楚是哪一笔，不要猜。")
+            appendLine("- **不要说自己拿不到数据**：项目金额、按项目筛账、账户余额、持仓、退款都有对应的工具，" +
+                "先调工具，真的没有再说明限制。")
             appendLine("- 遇到长期有效的信息（口味、作息、固定开销、称呼），或者用户说「记住」，就用 remember 存下来；一次一条。")
             appendLine("- 一次只改一件事。要改五笔就调五次，别攒成一个说不清的大改。")
             appendLine()

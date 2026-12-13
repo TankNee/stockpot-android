@@ -57,6 +57,9 @@ object AiEdits {
     val ENTITY_CATEGORY = "category"
     val ENTITY_RULE = "rule"
 
+    /** 退款配对：把一条退款抵到某笔支出上 */
+    val ENTITY_REFUND = "refund"
+
     /** 确认页上这个实体能改哪些字段 */
     fun fieldsFor(entity: String): List<FieldSpec> = when (entity) {
         ENTITY_ENTRY -> listOf(
@@ -67,6 +70,7 @@ object AiEdits {
             FieldSpec("account", "账户", "微信"),
             FieldSpec("counterparty", "对方", "瑞幸咖啡"),
             FieldSpec("note", "备注", ""),
+            FieldSpec("project", "所属项目", "装修（留空 = 不归任何项目）"),
         )
 
         ENTITY_WALLET -> listOf(
@@ -95,6 +99,9 @@ object AiEdits {
             FieldSpec("category", "分类", "餐饮/咖啡"),
         )
 
+        // 退款配对改的是「两条记录之间的关系」，没有单字段可填，确认页只显示对照
+        ENTITY_REFUND -> emptyList()
+
         else -> emptyList()
     }
 
@@ -104,6 +111,7 @@ object AiEdits {
         ENTITY_PROJECT -> "项目"
         ENTITY_CATEGORY -> "分类"
         ENTITY_RULE -> "规则"
+        ENTITY_REFUND -> "退款"
         else -> entity
     }
 
@@ -116,18 +124,22 @@ object AiEdits {
 
     /** 改之前是什么样、改完是什么样。确认页上左右两行就是它 */
     fun before(ledger: Ledger, edit: AiEdit): String = when (edit.entity) {
-        ENTITY_ENTRY -> if (edit.isAdd) "（还没有这笔）" else entryOf(ledger, edit)?.let(::entryLine) ?: "（找不到这笔了）"
+        ENTITY_ENTRY -> if (edit.isAdd) "（还没有这笔）" else entryOf(ledger, edit)
+            ?.let { entryLine(ledger, it) } ?: "（找不到这笔了）"
         ENTITY_WALLET -> if (edit.isAdd) "（还没有这个账户）" else walletOf(ledger, edit)?.let(::walletLine) ?: "（找不到这个账户）"
         ENTITY_PROJECT -> if (edit.isAdd) "（还没有这个项目）" else projectOf(ledger, edit)?.let(::projectLine) ?: "（找不到这个项目）"
         ENTITY_CATEGORY -> if (edit.isAdd) "（还没有这个分类）" else categoryOf(ledger, edit)?.path ?: "（找不到这个分类）"
-        ENTITY_RULE -> if (edit.isAdd) "（还没有这条规则）" else "关键词「${edit.fields["pattern"].orEmpty()}」→ ${edit.fields["category"].orEmpty()}"
+        ENTITY_RULE -> if (edit.isAdd) "（还没有这条规则）" else ruleOf(ledger, edit)
+            ?.let { "关键词「${it.pattern}」→ ${it.category}" } ?: "（找不到这条规则）"
+
+        ENTITY_REFUND -> refundLine(ledger, edit)
         else -> ""
     }
 
     fun after(ledger: Ledger, edit: AiEdit): String {
         if (edit.isDelete) return "（删掉）"
         return when (edit.entity) {
-            ENTITY_ENTRY -> entryLine(entryFromFields(ledger, edit))
+            ENTITY_ENTRY -> entryLine(ledger, entryFromFields(ledger, edit))
             ENTITY_WALLET -> walletLine(walletFromFields(ledger, edit))
             ENTITY_PROJECT -> projectLine(projectFromFields(ledger, edit))
             ENTITY_CATEGORY -> {
@@ -137,6 +149,13 @@ object AiEdits {
             }
 
             ENTITY_RULE -> "关键词「${edit.fields["pattern"].orEmpty()}」→ ${edit.fields["category"].orEmpty()}"
+
+            ENTITY_REFUND -> if (edit.isDelete) {
+                "（解除退款关联）"
+            } else {
+                "退款 ${Fmt.yuan(amountOf(ledger, edit.fields["refund"]))} 抵到 "
+                    .plus(entryOfId(ledger, edit.fields["expense"])?.let(::shortLine).orEmpty())
+            }
             else -> ""
         }
     }
@@ -148,13 +167,14 @@ object AiEdits {
         ENTITY_PROJECT -> applyProject(ledger, edit)
         ENTITY_CATEGORY -> applyCategory(ledger, edit)
         ENTITY_RULE -> applyRule(ledger, edit)
+        ENTITY_REFUND -> applyRefund(ledger, edit)
         else -> ledger
     }
 
     /* ------------------------------ 账目 ------------------------------ */
 
     private fun applyEntry(ledger: Ledger, edit: AiEdit): Ledger = when {
-        edit.isAdd -> LedgerOps.withEntry(ledger, LedgerOps.entry(entryInput(edit)))
+        edit.isAdd -> LedgerOps.withEntry(ledger, LedgerOps.entry(entryInput(ledger, edit)))
         edit.isDelete -> LedgerOps.deleteEntry(ledger, entryOf(ledger, edit)?.id.orEmpty())
         else -> entryOf(ledger, edit)?.let { old ->
             LedgerOps.updateEntry(ledger, old.copy(
@@ -165,11 +185,15 @@ object AiEdits {
                 account = edit.fields["account"] ?: old.account,
                 counterparty = edit.fields["counterparty"] ?: old.counterparty,
                 note = edit.fields["note"] ?: old.note,
+                // 项目传的是名字，落账前换成 id；留空表示不归任何项目
+                projectId = edit.fields["project"]?.let { projectIdOf(ledger, it) } ?: old.projectId,
+                excluded = boolOf(edit.fields["excluded"]) ?: old.excluded,
+                archived = boolOf(edit.fields["archived"]) ?: old.archived,
             ))
         } ?: ledger
     }
 
-    private fun entryInput(edit: AiEdit) = EntryInput(
+    private fun entryInput(ledger: Ledger, edit: AiEdit) = EntryInput(
         date = edit.fields["date"]?.takeIf { it.length == 10 } ?: Fmt.today(),
         kind = kindOf(edit.fields["kind"]) ?: Kind.EXPENSE,
         amount = amountCents(edit.fields["amount"]) ?: 0,
@@ -177,32 +201,63 @@ object AiEdits {
         account = edit.fields["account"].orEmpty(),
         counterparty = edit.fields["counterparty"].orEmpty(),
         note = edit.fields["note"].orEmpty(),
+        projectId = edit.fields["project"]?.let { projectIdOf(ledger, it) }.orEmpty(),
+        excluded = boolOf(edit.fields["excluded"]) ?: false,
     )
 
-    private fun entryFromFields(ledger: Ledger, edit: AiEdit) = entryOf(ledger, edit)?.copy(
-        date = edit.fields["date"] ?: edit.fields["date"].orEmpty(),
-        amount = amountCents(edit.fields["amount"]) ?: 0,
-        category = edit.fields["category"].orEmpty(),
-        account = edit.fields["account"].orEmpty(),
-        counterparty = edit.fields["counterparty"].orEmpty(),
-        note = edit.fields["note"].orEmpty(),
-    ) ?: cn.neeto.stockpot.core.model.Entry(
-        id = edit.targetId,
-        date = edit.fields["date"] ?: Fmt.today(),
-        kind = kindOf(edit.fields["kind"]) ?: Kind.EXPENSE,
-        amount = amountCents(edit.fields["amount"]) ?: 0,
-        category = edit.fields["category"].orEmpty(),
-        account = edit.fields["account"].orEmpty(),
-        counterparty = edit.fields["counterparty"].orEmpty(),
-        note = edit.fields["note"].orEmpty(),
-    )
+    /**
+     * 按字段拼一条「改完之后」的账目，只为了在确认页上显示。
+     *
+     * 项目也要在这儿换一次 id：不然「归到项目」这种只改归属的改动，
+     * 前后两行会一模一样，用户根本看不出这处改动改了什么。
+     */
+    private fun entryFromFields(ledger: Ledger, edit: AiEdit): cn.neeto.stockpot.core.model.Entry {
+        val existing = entryOf(ledger, edit)
+        return existing?.copy(
+            date = edit.fields["date"] ?: existing.date,
+            amount = amountCents(edit.fields["amount"]) ?: existing.amount,
+            category = edit.fields["category"] ?: existing.category,
+            account = edit.fields["account"] ?: existing.account,
+            counterparty = edit.fields["counterparty"] ?: existing.counterparty,
+            note = edit.fields["note"] ?: existing.note,
+            projectId = edit.fields["project"]?.let { projectIdOf(ledger, it) } ?: existing.projectId,
+            excluded = boolOf(edit.fields["excluded"]) ?: existing.excluded,
+            archived = boolOf(edit.fields["archived"]) ?: existing.archived,
+        ) ?: cn.neeto.stockpot.core.model.Entry(
+            id = edit.targetId,
+            date = edit.fields["date"] ?: Fmt.today(),
+            kind = kindOf(edit.fields["kind"]) ?: Kind.EXPENSE,
+            amount = amountCents(edit.fields["amount"]) ?: 0,
+            category = edit.fields["category"].orEmpty(),
+            account = edit.fields["account"].orEmpty(),
+            counterparty = edit.fields["counterparty"].orEmpty(),
+            note = edit.fields["note"].orEmpty(),
+            projectId = edit.fields["project"]?.let { projectIdOf(ledger, it) }.orEmpty(),
+            excluded = boolOf(edit.fields["excluded"]) ?: false,
+            archived = boolOf(edit.fields["archived"]) ?: false,
+        )
+    }
 
     private fun entryOf(ledger: Ledger, edit: AiEdit) = ledger.entries.firstOrNull { it.id == edit.targetId }
 
-    private fun entryLine(entry: cn.neeto.stockpot.core.model.Entry): String {
+    private fun entryLine(ledger: Ledger, entry: cn.neeto.stockpot.core.model.Entry): String {
         val sign = if (entry.kind == Kind.INCOME) "+" else "-"
         val who = listOf(entry.category, entry.counterparty).filter { it.isNotBlank() }.joinToString(" ")
-        return "${entry.date} ${who.ifBlank { "未分类" }} $sign${Fmt.yuan(entry.amount)}"
+        val project = ledger.projects.firstOrNull { it.id == entry.projectId }?.name
+        val flags = buildList {
+            if (entry.excluded) add("不计入合计")
+            if (entry.archived) add("已收起")
+        }
+        return buildString {
+            append(entry.date)
+            append(' ')
+            append(who.ifBlank { "未分类" })
+            append(' ')
+            append(sign)
+            append(Fmt.yuan(entry.amount))
+            if (project != null) append(" · @").append(project)
+            if (flags.isNotEmpty()) append("（").append(flags.joinToString("、")).append("）")
+        }
     }
 
     /* ------------------------------ 账户 ------------------------------ */
@@ -337,7 +392,47 @@ object AiEdits {
         )
 
         edit.isDelete -> ledger.copy(rules = LedgerOps.deleteRule(ledger.rules, edit.targetId))
-        else -> ledger
+        else -> ruleOf(ledger, edit)?.let { old ->
+            ledger.copy(
+                rules = LedgerOps.updateRule(
+                    ledger.rules,
+                    old.copy(
+                        pattern = edit.fields["pattern"] ?: old.pattern,
+                        category = edit.fields["category"] ?: old.category,
+                    ),
+                ),
+            )
+        } ?: ledger
+    }
+
+    private fun ruleOf(ledger: Ledger, edit: AiEdit) = ledger.rules.firstOrNull { it.id == edit.targetId }
+
+    /* ------------------------------ 退款配对 ------------------------------ */
+
+    private fun applyRefund(ledger: Ledger, edit: AiEdit): Ledger = when {
+        edit.isDelete -> LedgerOps.unlinkRefund(ledger, edit.targetId)
+        else -> LedgerOps.linkRefund(
+            ledger,
+            edit.fields["expense"].orEmpty(),
+            edit.fields["refund"].orEmpty(),
+        )
+    }
+
+    private fun refundLine(ledger: Ledger, edit: AiEdit): String {
+        val expense = entryOfId(ledger, edit.fields["expense"])
+        val refund = entryOfId(ledger, edit.fields["refund"])
+        if (expense == null || refund == null) return "（找不到这两条记录）"
+        return "退款 ${Fmt.cents(refund.amount)}（${refund.date}）抵到 ${shortLine(expense)}"
+    }
+
+    private fun entryOfId(ledger: Ledger, id: String?) =
+        id?.takeIf { it.isNotBlank() }?.let { key -> ledger.entries.firstOrNull { it.id == key } }
+
+    private fun amountOf(ledger: Ledger, id: String?): Long = entryOfId(ledger, id)?.amount ?: 0
+
+    private fun shortLine(entry: cn.neeto.stockpot.core.model.Entry): String {
+        val who = listOf(entry.category, entry.counterparty).filter { it.isNotBlank() }.joinToString(" ")
+        return "${entry.date} ${who.ifBlank { "未分类" }} ${Fmt.cents(entry.amount)}"
     }
 
     /* ------------------------------ 小工具 ------------------------------ */
@@ -347,6 +442,24 @@ object AiEdits {
         val clean = text?.trim()?.replace(",", "")?.replace("¥", "")?.replace("￥", "") ?: return null
         if (clean.isEmpty()) return null
         return clean.toDoubleOrNull()?.let { (it * 100).roundToLong() }
+    }
+
+    /** 项目名 / 短 id → 项目 id；留空是「不归任何项目」，认不出来返回 null（保留原值） */
+    fun projectIdOf(ledger: Ledger, ref: String): String? {
+        val clean = ref.trim().removePrefix("#")
+        if (clean.isEmpty()) return ""
+        val key = clean.lowercase()
+        ledger.projects.filter { it.id.lowercase().startsWith(key) }.singleOrNull()
+            ?.let { return it.id }
+        ledger.projects.filter { it.name == clean }.singleOrNull()
+            ?.let { return it.id }
+        return ledger.projects.filter { it.name.contains(clean) }.singleOrNull()?.id
+    }
+
+    private fun boolOf(text: String?): Boolean? = when (text?.trim()?.lowercase()) {
+        "true", "1", "yes", "y", "是", "开" -> true
+        "false", "0", "no", "n", "否", "关" -> false
+        else -> null
     }
 
     private fun kindOf(text: String?): String? = when (text?.trim()?.lowercase()) {

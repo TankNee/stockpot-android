@@ -89,6 +89,20 @@ object AiSkills {
             """.trimIndent(),
         ),
         AiSkill(
+            id = "project_review",
+            name = "项目复盘",
+            desc = "某次旅行/装修/搬家一共花了多少、花在哪",
+            emoji = "🧾",
+            body = """
+                用户问某个项目的花销：
+                1. list_projects 先拿项目清单——**它已经带支出合计和笔数**，名字对不上就把清单摆给他挑。
+                2. project_detail 拿分类、按月、按账户的构成，把最大的两三类点出来。
+                3. 要看具体哪几笔，search_entries 带 project 参数（limit 60），按商户归堆。
+                4. 最后补一句「另外还有 N 笔没归到任何项目」，问要不要一起归进来（归组用 assign_project）。
+                金额都是有的，不要说「只能看到笔数」；也不要自己把日期区间和别的账硬凑一起算——那样会把日常开销算进来。
+            """.trimIndent(),
+        ),
+        AiSkill(
             id = "account_audit",
             name = "账户体检",
             desc = "资产分布是否合理、有没有僵尸账户",
@@ -106,7 +120,12 @@ object AiSkills {
     fun byId(id: String): AiSkill? = all.firstOrNull { it.id == id }
 
     /** 新装的默认开哪几个：不要全开，目录太长模型反而挑不准 */
-    val defaultEnabled: Set<String> = setOf("monthly_review", "spending_xray", "investment_review")
+    val defaultEnabled: Set<String> = setOf(
+        "monthly_review",
+        "spending_xray",
+        "investment_review",
+        "project_review",
+    )
 
     /** 系统提示里的目录，一行一个 */
     fun catalog(enabled: Set<String>): String =

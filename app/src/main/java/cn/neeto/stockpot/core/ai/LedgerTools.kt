@@ -39,6 +39,8 @@ object LedgerTools {
         listCategories(),
         refundPending(),
         listProjects(),
+        projectDetail(),
+        listRules(),
     )
 
     /* ------------------------------ 项目 ------------------------------ */
@@ -46,27 +48,173 @@ object LedgerTools {
     private fun listProjects() = AiTool(
         name = "list_projects",
         title = "看项目",
-        desc = "列出所有项目（名称、id、起止、涉及几笔账）。要按项目算钱、改项目之前先看它。",
+        desc = "列出所有项目：名称、id、笔数、**支出与收入合计**、起止、主要分类、最近一笔。" +
+            "问「几个项目各花了多少」「旅行花了多少」先看它；要单个项目的细账用 project_detail。",
         params = buildJsonObject { },
         run = { _, ctx ->
             val ledger = ctx.ledger()
             if (ledger.projects.isEmpty()) {
-                ToolResult.Ok("还没有项目。", "0 个项目")
-            } else {
-                val body = buildString {
-                    ledger.projects.forEach { project ->
-                        val count = ledger.entries.count { it.projectId == project.id }
-                        append(project.name)
-                        append("  [")
-                        append(project.id.take(8))
-                        append("]  ")
-                        append("$count 笔")
-                        if (project.startDate.isNotBlank()) append("  ${project.startDate} 起")
-                        if (project.note.isNotBlank()) append("  ${project.note.take(30)}")
+                return@AiTool ToolResult.Ok("还没有项目。", "0 个项目")
+            }
+            val body = buildString {
+                ledger.projects.forEach { project ->
+                    val rows = ledger.entries.filter { it.projectId == project.id }
+                    val counted = rows.filter { it.countsTowardTotals }
+                    val expense = counted.filter { it.kind == Kind.EXPENSE }.sumOf { it.effectiveAmount }
+                    val income = counted.filter { it.kind == Kind.INCOME }.sumOf { it.amount }
+                    val span = when {
+                        project.startDate.isBlank() -> ""
+                        project.endDate.isBlank() -> " · ${project.startDate} 起"
+                        else -> " · ${project.startDate} ~ ${project.endDate}"
+                    }
+                    append(project.name)
+                    append("  [")
+                    append(project.id.take(8))
+                    append("]  ")
+                    append("${rows.size} 笔 · 支出 ${Fmt.yuan(expense)}")
+                    if (income > 0) append(" · 收入 ${Fmt.yuan(income)}")
+                    append(span)
+                    appendLine()
+                    val byCategory = counted.groupBy { it.category.ifBlank { "未分类" } }
+                        .map { (name, list) -> name to list.sumOf { it.effectiveAmount } }
+                        .sortedByDescending { it.second }
+                        .take(3)
+                    if (byCategory.isNotEmpty()) {
+                        append("    分类：")
+                        append(byCategory.joinToString("、") { (name, total) -> "$name ${Fmt.yuan(total)}" })
                         appendLine()
                     }
+                    rows.maxOfOrNull { it.date }?.let { appendLine("    最近一笔：$it") }
+                    if (project.note.isNotBlank()) appendLine("    备注：${project.note.take(40)}")
+                }
+                // 没归组的账目单列一行：问「几个项目」时最容易漏掉的就是这部分
+                val loose = ledger.entries.filter {
+                    it.projectId.isEmpty() && it.countsTowardTotals && it.kind == Kind.EXPENSE
+                }
+                if (loose.isNotEmpty()) {
+                    append("另有 ${loose.size} 笔支出没归到任何项目，合计 ${Fmt.yuan(loose.sumOf { it.effectiveAmount })}。")
+                }
+            }.trimEnd()
+            ToolResult.Ok(body, "${ledger.projects.size} 个项目")
+        },
+    )
+
+    /**
+     * 单个项目的细账：合计、分类、按月、按账户、最近几笔。
+     *
+     * list_projects 只能给一行概况，用户问「云南那趟钱花哪了」时还得能拆开看。
+     */
+    private fun projectDetail() = AiTool(
+        name = "project_detail",
+        title = "项目细账",
+        desc = "看一个项目的钱花在哪：支出/收入合计、按分类、按月、按账户，以及最近的明细（带短 id）。" +
+            "问「某个项目具体花在哪」用它。project 传项目名或 id 前几位。",
+        params = buildJsonObject {
+            putJsonObject("project") { put("type", "string"); put("description", "项目名，或 id 前八位") }
+            putJsonObject("limit") { put("type", "integer"); put("description", "明细最多几条，默认 15") }
+        },
+        required = listOf("project"),
+        run = { args, ctx ->
+            val ledger = ctx.ledger()
+            val ref = args.str("project").orEmpty()
+            val id = AiEdits.projectIdOf(ledger, ref)
+                ?: return@AiTool ToolResult.Fail("没有叫「$ref」的项目。先 list_projects 看名字或 id。")
+            if (id.isEmpty()) return@AiTool ToolResult.Fail("要指定一个项目。")
+            val project = ledger.projects.firstOrNull { it.id == id } ?: return@AiTool ToolResult.Fail("项目不见了")
+            val rows = ledger.entries.filter { it.projectId == id }
+            val counted = rows.filter { it.countsTowardTotals }
+            val expenseRows = counted.filter { it.kind == Kind.EXPENSE }
+            val expense = expenseRows.sumOf { it.effectiveAmount }
+            val income = counted.filter { it.kind == Kind.INCOME }.sumOf { it.amount }
+            val limit = (args.int("limit") ?: 15).coerceIn(1, 40)
+
+            val body = buildString {
+                appendLine(
+                    "${project.name}  [${project.id.take(8)}]" +
+                        if (project.startDate.isBlank()) "" else "  ${project.startDate}" +
+                        if (project.endDate.isBlank()) "" else " ~ ${project.endDate}",
+                )
+                appendLine(
+                    "合计：支出 ${Fmt.yuan(expense)}（${expenseRows.size} 笔），收入 ${Fmt.yuan(income)}，" +
+                        "净支出 ${Fmt.yuan(expense - income)}，共 ${rows.size} 笔",
+                )
+                if (project.note.isNotBlank()) appendLine("备注：${project.note}")
+
+                if (counted.isNotEmpty()) {
+                    appendLine("按分类：")
+                    counted.groupBy { it.category.ifBlank { "未分类" } }
+                        .map { (name, list) -> name to list.sumOf { it.effectiveAmount } }
+                        .sortedByDescending { it.second }
+                        .take(8).forEach { (name, total) ->
+                            appendLine("  $name ${Fmt.yuan(total)}")
+                        }
+                    appendLine("按月：")
+                    counted.groupBy { Fmt.monthOf(it.date) }.toSortedMap()
+                        .forEach { (month, list) ->
+                            appendLine("  $month ${Fmt.yuan(list.sumOf { it.effectiveAmount })}（${list.size} 笔）")
+                        }
+                    val byAccount = counted.filter { it.account.isNotBlank() }
+                        .groupBy { it.account }
+                        .map { (name, list) -> name to list.sumOf { it.effectiveAmount } }
+                        .sortedByDescending { it.second }
+                        .take(6)
+                    if (byAccount.isNotEmpty()) {
+                        appendLine("按账户：")
+                        byAccount.forEach { (name, total) -> appendLine("  $name ${Fmt.yuan(total)}") }
+                    }
+                }
+
+                val sorted = rows.sortedWith(compareByDescending<Entry> { it.date }.thenByDescending { it.time })
+                if (sorted.isNotEmpty()) {
+                    appendLine(if (sorted.size > limit) "明细（最新 $limit 笔，共 ${sorted.size}）：" else "明细：")
+                    sorted.take(limit).forEach { row ->
+                        append("  ")
+                        append(row.date.drop(2))
+                        append(' ')
+                        append(row.category.ifBlank { "未分类" })
+                        if (row.counterparty.isNotBlank()) append(' ').append(row.counterparty)
+                        append(' ')
+                        append(if (row.kind == Kind.INCOME) "+" else "-")
+                        append(Fmt.cents(row.effectiveAmount))
+                        append("  [#")
+                        append(row.id.take(8))
+                        append(']')
+                        appendLine()
+                    }
+                }
+            }.trimEnd()
+            ToolResult.Ok(body, "${project.name} 支出 ${Fmt.yuan(expense)}")
+        },
+    )
+
+    /**
+     * 分类规则表。规则只在导入和「重新分类」时生效，所以除了列出来，
+     * 还得让模型知道：改了规则不会自动把已有账目改掉。
+     */
+    private fun listRules() = AiTool(
+        name = "list_rules",
+        title = "分类规则",
+        desc = "列出关键词规则（命中关键词就归到某个分类）。要加/改/删规则，或用规则重排已有账目前先看它。",
+        params = buildJsonObject { },
+        run = { _, ctx ->
+            val rules = ctx.ledger().rules
+            if (rules.isEmpty()) {
+                ToolResult.Ok("还没有关键词规则。", "0 条规则")
+            } else {
+                val body = buildString {
+                    rules.forEach { rule ->
+                        append("「")
+                        append(rule.pattern)
+                        append("」→ ")
+                        append(rule.category)
+                        append("  [#")
+                        append(rule.id.take(8))
+                        append(']')
+                        appendLine()
+                    }
+                    append("规则只在导入账单、或手动「重新分类」时生效，不会自己改已有账目。")
                 }.trimEnd()
-                ToolResult.Ok(body, "${ledger.projects.size} 个项目")
+                ToolResult.Ok(body, "${rules.size} 条规则")
             }
         },
     )
@@ -115,8 +263,8 @@ object LedgerTools {
     private fun searchEntries() = AiTool(
         name = "search_entries",
         title = "翻账单",
-        desc = "按关键词、月份、日期区间、收支类型、分类、账户、金额区间查具体账单。要列明细、找某笔消费、" +
-            "看某个商户一共花了多少，都用它。各条件是「并且」的关系。",
+        desc = "按关键词、月份、日期区间、收支类型、分类、账户、项目、金额区间查具体账单。要列明细、找某笔消费、" +
+            "看某个商户一共花了多少、某个项目里的钱花在哪，都用它。各条件是「并且」的关系。",
         params = buildJsonObject {
             putJsonObject("query") {
                 put("type", "string")
@@ -131,6 +279,10 @@ object LedgerTools {
             }
             putJsonObject("category") { put("type", "string"); put("description", "分类名，包含即可，如「餐饮」") }
             putJsonObject("account") { put("type", "string"); put("description", "账户名，包含即可") }
+            putJsonObject("project") {
+                put("type", "string")
+                put("description", "项目名或 id 前八位，只看归到这个项目的账；传空字符串表示「没归项目的」")
+            }
             putJsonObject("min_yuan") { put("type", "number"); put("description", "金额下限（元）") }
             putJsonObject("max_yuan") { put("type", "number"); put("description", "金额上限（元）") }
             putJsonObject("limit") {
@@ -150,6 +302,12 @@ object LedgerTools {
             val min = args.money("min_yuan")
             val max = args.money("max_yuan")
             val limit = (args.int("limit") ?: 20).coerceIn(1, 60)
+            // 项目筛选：给了名字就得能对上，对不上时说清楚，别默默搜全部
+            val projectRef = args.raw("project")
+            val projectId = projectRef?.let { ref ->
+                AiEdits.projectIdOf(ledger, ref)
+                    ?: return@AiTool ToolResult.Fail("没有叫「$ref」的项目，先 list_projects 看名字或 id。")
+            }
 
             val matched = ledger.entries.filter { row ->
                 if (row.archived) return@filter false
@@ -159,6 +317,7 @@ object LedgerTools {
                 if (kind.isNotEmpty() && row.kind != kind) return@filter false
                 if (category.isNotEmpty() && !row.category.lowercase().contains(category)) return@filter false
                 if (account.isNotEmpty() && !row.account.lowercase().contains(account)) return@filter false
+                if (projectId != null && row.projectId != projectId) return@filter false
                 val amount = row.effectiveAmount
                 if (min != null && amount < min) return@filter false
                 if (max != null && amount > max) return@filter false
@@ -198,6 +357,10 @@ object LedgerTools {
                         append(row.note.take(40))
                     }
                     if (row.refundedAmount > 0) append("（含退款 ${Fmt.cents(row.refundedAmount)}）")
+                    if (row.projectId.isNotEmpty()) {
+                        val name = ledger.projects.firstOrNull { it.id == row.projectId }?.name
+                        if (name != null) append("  @").append(name)
+                    }
                     // 短 id 给改/删用：模型抄得动八位，抄不动 36 位的 UUID
                     append("  [#")
                     append(row.id.take(8))
@@ -391,8 +554,14 @@ object LedgerTools {
                     if (pending.isNotEmpty()) {
                         appendLine("待配对 ${pending.size} 笔：")
                         pending.take(20).forEach { row ->
-                            appendLine("  ${row.date} ${Fmt.yuan(row.amount)} ${row.counterparty.ifBlank { row.note }}")
+                            append("  ${row.date} ${Fmt.yuan(row.amount)} ")
+                            append(row.counterparty.ifBlank { row.note })
+                            append("  [#")
+                            append(row.id.take(8))
+                            append(']')
+                            appendLine()
                         }
+                        appendLine("  要配对：先 search_entries 找到对应那笔支出，再用 link_refund。")
                     }
                     if (linked.isNotEmpty()) {
                         appendLine("已配对/已退 ${linked.size} 笔")
@@ -430,6 +599,12 @@ object LedgerTools {
         append("${ledger.stockAccounts.size} 个券商账户")
         if (ledger.categories.isNotEmpty()) append("，${ledger.categories.size} 个自定义分类")
     }
+}
+
+/** 跟 str 一样，但「传了空字符串」也算传了——清空项目这种事就得靠它区分 */
+internal fun JsonObject.raw(key: String): String? {
+    val value = this[key] ?: return null
+    return value.jsonPrimitive.contentOrNull
 }
 
 internal fun JsonObject.str(key: String): String? {

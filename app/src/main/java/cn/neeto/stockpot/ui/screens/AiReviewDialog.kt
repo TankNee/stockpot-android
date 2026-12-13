@@ -234,15 +234,18 @@ private fun EditCard(
         }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = "改一下",
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.brandInk,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { onEdit() }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-            )
+            // 退款配对改的是两条记录的关系，没有单字段可填，就别给一个点开是空的表单
+            if (AiEdits.fieldsFor(edit.entity).isNotEmpty()) {
+                Text(
+                    text = "改一下",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.brandInk,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onEdit() }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
             Text(
                 text = "不要这处",
                 style = MaterialTheme.typography.labelMedium,

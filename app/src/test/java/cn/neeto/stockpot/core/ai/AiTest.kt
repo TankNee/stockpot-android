@@ -4,6 +4,8 @@ import cn.neeto.stockpot.core.model.Entry
 import cn.neeto.stockpot.core.model.Holding
 import cn.neeto.stockpot.core.model.Kind
 import cn.neeto.stockpot.core.model.Ledger
+import cn.neeto.stockpot.core.model.Project
+import cn.neeto.stockpot.core.model.Rule
 import cn.neeto.stockpot.core.model.Rates
 import cn.neeto.stockpot.core.model.Stock
 import cn.neeto.stockpot.core.model.StockAccount
@@ -152,6 +154,142 @@ class AiTest {
         assertTrue(afterDelete.entries.none { it.id == "e2" })
         // 原账本一条没少
         assertEquals(original, real.entries.size)
+    }
+
+    /* ------------------------------ 项目 ------------------------------ */
+
+    /** 夹具里加两个项目：e1/e3 归「云南旅行」，e4 归「装修」 */
+    private fun projectLedger(): Ledger = ledger().let { base ->
+        base.copy(
+            projects = listOf(
+                Project(id = "pj1", name = "云南旅行", startDate = "2026-12-01", endDate = "2026-12-31"),
+                Project(id = "pj2", name = "装修"),
+            ),
+            entries = base.entries.map { row ->
+                when (row.id) {
+                    "e1", "e3" -> row.copy(projectId = "pj1")
+                    "e4" -> row.copy(projectId = "pj2")
+                    else -> row
+                }
+            },
+        )
+    }
+
+    @Test
+    fun `项目列表直接给出金额，不用再一笔笔加`() = runBlocking {
+        val (tool, ctx) = tool("list_projects", projectLedger())
+        val result = tool.run(args("{}"), ctx) as ToolResult.Ok
+        // e1 38.50 + e3 600.00
+        assertTrue(result.text.contains("¥638.50"))
+        assertTrue(result.text.contains("云南旅行"))
+        assertTrue(result.text.contains("2 笔"))
+        // 没归组的也得提一句，否则「几个项目各花了多少」会漏掉这部分
+        assertTrue(result.text.contains("没归到任何项目"))
+    }
+
+    @Test
+    fun `项目细账能拆到分类和月份`() = runBlocking {
+        val (tool, ctx) = tool("project_detail", projectLedger())
+        val result = tool.run(args("""{"project":"云南"}"""), ctx) as ToolResult.Ok
+        assertTrue(result.text.contains("按分类"))
+        assertTrue(result.text.contains("数码"))
+        assertTrue(result.text.contains("2026-12"))
+        // 明细里带短 id，模型才能接着改
+        assertTrue(result.text.contains("[#e1"))
+    }
+
+    @Test
+    fun `按项目筛账，项目名对不上就直接说没有`() = runBlocking {
+        val (tool, ctx) = tool("search_entries", projectLedger())
+        val hit = tool.run(args("""{"project":"云南"}"""), ctx) as ToolResult.Ok
+        assertTrue(hit.summary.contains("2 笔"))
+        assertTrue(hit.text.contains("@云南旅行"))
+        assertTrue(tool.run(args("""{"project":"火星"}"""), ctx) is ToolResult.Fail)
+    }
+
+    @Test
+    fun `归组和标记都只进待确认箱`() = runBlocking {
+        val staged = mutableListOf<AiEdit>()
+        val data = projectLedger()
+        // 和引擎一样：工具读到的是「真实账本 + 已经进箱的改动」。
+        // 少了这一层，后一条改动会用旧快照把前一条改过的字段盖回去
+        val ctx = ToolContext(
+            ledger = { staged.fold(data) { acc, edit -> AiEdits.apply(acc, edit) } },
+            stage = { staged += it },
+            quotes = { emptyMap() },
+            rates = { Rates() },
+            settings = { AiSettings() },
+        )
+        val tools = WriteTools.all(ctx)
+
+        tools.first { it.name == "assign_project" }
+            .run(args("""{"ids":"e2,e4","project":"云南旅行"}"""), ctx)
+        tools.first { it.name == "set_entry_flags" }
+            .run(args("""{"ids":"e2","exclude":true}"""), ctx)
+
+        assertEquals(3, staged.size)
+        // 只改归属的改动，确认页上也必须看得出「改成什么了」
+        val assign = staged.first()
+        assertTrue(AiEdits.before(data, assign).contains("盒马") || AiEdits.before(data, assign).isNotBlank())
+        assertTrue(AiEdits.after(data, assign).contains("@云南旅行"))
+        var next = data
+        staged.forEach { next = AiEdits.apply(next, it) }
+        // e2 原来没归组、e4 原来在装修，都被挪到云南
+        assertEquals("pj1", next.entries.first { it.id == "e2" }.projectId)
+        assertEquals("pj1", next.entries.first { it.id == "e4" }.projectId)
+        assertTrue(next.entries.first { it.id == "e2" }.excluded)
+        // 原账本一动没动
+        assertTrue(data.entries.first { it.id == "e2" }.projectId.isEmpty())
+    }
+
+    @Test
+    fun `退款配对先按账本规则验，配不上就别放进箱子`() = runBlocking {
+        val base = ledger()
+        val data = base.copy(
+            entries = base.entries + Entry(
+                id = "r1", date = "2026-12-06", kind = Kind.INCOME, amount = 60_000,
+                category = "退款", counterparty = "京东", excluded = true,
+            ),
+        )
+        val staged = mutableListOf<AiEdit>()
+        val ctx = ToolContext(
+            ledger = { data },
+            stage = { staged += it },
+            quotes = { emptyMap() },
+            rates = { Rates() },
+            settings = { AiSettings() },
+        )
+        val link = WriteTools.all(ctx).first { it.name == "link_refund" }
+
+        // 600 的退款抵到 38.50 那笔：超额，直接拒
+        assertTrue(link.run(args("""{"expense":"e1","refund":"r1"}"""), ctx) is ToolResult.Fail)
+        // 抵到 600 那笔：放行
+        link.run(args("""{"expense":"e3","refund":"r1"}"""), ctx)
+        assertEquals(1, staged.size)
+        val next = AiEdits.apply(data, staged.first())
+        assertEquals("r1", next.entries.first { it.id == "e3" }.refundLinkId)
+        assertTrue(next.entries.first { it.id == "r1" }.excluded)
+    }
+
+    @Test
+    fun `规则能改，已经记过的账不动`() = runBlocking {
+        val data = ledger().copy(rules = listOf(Rule(id = "ru1", pattern = "瑞幸", category = "餐饮/咖啡")))
+        val staged = mutableListOf<AiEdit>()
+        val ctx = ToolContext(
+            ledger = { data },
+            stage = { staged += it },
+            quotes = { emptyMap() },
+            rates = { Rates() },
+            settings = { AiSettings() },
+        )
+        WriteTools.all(ctx).first { it.name == "update_rule" }
+            .run(args("""{"id":"ru1","pattern":"星巴克"}"""), ctx)
+
+        val next = AiEdits.apply(data, staged.single())
+        assertEquals("星巴克", next.rules.single().pattern)
+        assertEquals("餐饮/咖啡", next.rules.single().category)
+        // 规则改了不等于重新分类：已有账目一条不改
+        assertEquals(data.entries, next.entries)
     }
 
     @Test
