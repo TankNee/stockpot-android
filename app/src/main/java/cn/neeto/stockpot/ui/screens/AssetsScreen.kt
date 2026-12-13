@@ -76,27 +76,19 @@ fun AssetsScreen(
     /** 物品总值里「算进净资产」的那部分（设置里关掉就是 0） */
     itemValue: Long,
     itemCostMode: String,
+    /** 资金 / 物品：状态提到顶栏那边去了，这儿只负责画 */
+    pane: String,
     onOpenStocks: () -> Unit,
     onAdd: () -> Unit,
     onOpenWallet: (Wallet?) -> Unit,
     onOpenItemSettings: () -> Unit,
 ) {
     val colors = LocalPotColors.current
-    var pane by rememberSaveable { mutableStateOf(PANE_FUNDS) }
     var adding by remember { mutableStateOf(false) }
     var openItemId by remember { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxWidth()) {
-        // 资金 / 物品：钱和东西是两套账，分开放。
-        // 只有两格，不用铺满一行——做成右上角一颗小胶囊，把整条横向空间留给内容
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
-            horizontalArrangement = Arrangement.End,
-        ) {
-            PaneSwitch(pane = pane, onSelect = { pane = it })
-        }
+        // 切换胶囊在顶栏右上角（和「资产」标题同一行），这里只管按选中值画内容
         when (pane) {
             PANE_ITEMS -> ItemsContent(
                 items = ledger.items,
@@ -512,7 +504,7 @@ private fun WalletRow(wallet: Wallet, onClick: () -> Unit) {
  * 还显得比页面主体重。现在是右上角一颗小胶囊：图标 + 两个字，高 28dp。
  */
 @Composable
-private fun PaneSwitch(pane: String, onSelect: (String) -> Unit) {
+internal fun PaneSwitch(pane: String, onSelect: (String) -> Unit) {
     val colors = LocalPotColors.current
     val haptics = rememberHaptics()
     val options = listOf(

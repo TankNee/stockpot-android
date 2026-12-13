@@ -139,6 +139,8 @@ import cn.neeto.stockpot.ui.screens.RefundScreen
 import cn.neeto.stockpot.ui.screens.EntriesScreen
 import cn.neeto.stockpot.ui.screens.EntryEditorScreen
 import cn.neeto.stockpot.ui.screens.ImportScreen
+import cn.neeto.stockpot.ui.screens.PANE_FUNDS
+import cn.neeto.stockpot.ui.screens.PaneSwitch
 import cn.neeto.stockpot.ui.screens.ItemSettingsScreen
 import cn.neeto.stockpot.ui.screens.OverviewScreen
 import cn.neeto.stockpot.ui.screens.RulesScreen
@@ -284,6 +286,8 @@ fun PotRoot(
     // 用户关掉之后就是关掉了，切 tab 回来不该再冒出来。
     var entriesMonth by rememberSaveable { mutableStateOf(Fmt.currentMonth()) }
     var entriesDate by rememberSaveable { mutableStateOf<String?>(null) }
+    /** 资产页看资金还是看物品。切换胶囊在顶栏右上角和标题同一行，所以状态得在这儿 */
+    var assetPane by rememberSaveable { mutableStateOf(PANE_FUNDS) }
 
     // 账户编辑的草稿：放在这里，去「选择类型」转一圈回来还能接着填
     var walletDraft by remember { mutableStateOf<Wallet?>(null) }
@@ -635,10 +639,17 @@ fun PotRoot(
                         hidden = overlay,
                         // 只有站在 AI 这一页才给历史入口：别的页面没有「之前聊了什么」。
                         // 放右上角：左手拿手机时拇指正好够得着，也和「回上一页」的左上角分开
-                        trailingAction = if (!overlay && route == TAB_AI) {
-                            { HeaderAction(Icons.Outlined.History, "对话记录") { aiHistoryOpen = true } }
-                        } else {
-                            null
+                        trailingAction = when {
+                            overlay -> null
+                            route == TAB_AI -> {
+                                { HeaderAction(Icons.Outlined.History, "对话记录") { aiHistoryOpen = true } }
+                            }
+                            // 资产页的「资金 / 物品」：放在标题同一行的右上角，
+                            // 和左边 24sp 的标题齐平，不再单独占一行把内容往下压
+                            route == "assets" -> {
+                                { PaneSwitch(pane = assetPane, onSelect = { assetPane = it }) }
+                            }
+                            else -> null
                         },
                     )
                     // 底栏不占布局，浮在内容上面：列表可以滚到胶囊背后，
@@ -738,6 +749,7 @@ fun PotRoot(
                                             0L
                                         },
                                         itemCostMode = prefs.itemCostMode,
+                                        pane = assetPane,
                                         onOpenStocks = { openOverlay(ROUTE_STOCKS) },
                                         onAdd = { openWallet(null) },
                                         onOpenWallet = { openWallet(it) },
