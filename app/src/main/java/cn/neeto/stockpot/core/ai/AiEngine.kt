@@ -141,6 +141,18 @@ class AiEngine(
     private var lastFailure: String? = null
 
     /**
+     * 这一轮请求的前缀。
+     *
+     * 上下文缓存是按「最长公共前缀」命中的：同一轮里每多提一次工具，如果都重新
+     * `takeLast(n)` 截一遍历史，窗口一滑，前缀就变了，前面全得重算。
+     * 所以在提问的那一刻冻住，后面只追加。
+     */
+    private var frozenPrefix: List<WireMessage>? = null
+
+    /** 冻结时 wireHistory 的长度；之后新追加的都从这里切 */
+    private var frozenOffset: Int = 0
+
+    /**
      * 待确认的改动。放这儿而不是放 state 里，是因为 state 是给界面看的快照，
      * 这份是工具要读写的真身；界面通过 pushPending() 拿它。
      */
@@ -243,9 +255,12 @@ class AiEngine(
         val images = attachments.filter { it.isImage }.mapNotNull { AiFiles.dataUrl(it.path) }
         wireHistory += WireMessage(
             role = "user",
-            content = trimmed + fileText,
+            content = trimmed + fileText + "\n\n" + runtimeSnapshot(),
             images = images,
         )
+        // 这一轮的前缀就定在这儿：后面几轮工具调用只往后追加，不再重新截断历史。
+        // 前缀一动，服务端的上下文缓存就整段作废——多轮工具调用最费 token 的正是这里
+        freezePrefix(settings)
 
         keepRunning(true)
         job = scope.launch { runLoop(reply.id, settings) }
@@ -451,6 +466,8 @@ class AiEngine(
                         recovered = true
                         lastFailure = null
                         wireHistory = rebuildWire(_state.value.messages.filter { it.id != replyId })
+                        // 历史被重写过了，前缀得跟着重冻，不然切出来的是错位的一段
+                        freezePrefix(settings)
                         updateReply(replyId) { it.copy(blocks = emptyList(), status = MsgStatus.STREAMING) }
                         _state.value = _state.value.copy(
                             phase = AiState.Phase.THINKING,
@@ -753,8 +770,32 @@ class AiEngine(
     /* ------------------------------ 提示词 ------------------------------ */
 
     private fun buildMessages(system: String, settings: AiSettings): List<WireMessage> {
-        val history = wireHistory.takeLast(settings.historyTurns.coerceIn(2, 40))
-        return listOf(WireMessage(role = "system", content = system)) + sanitizeWire(history)
+        val prefix = frozenPrefix
+        if (prefix == null) {
+            // 没有冻结（比如恢复会话后的第一次）：现场算一遍，顺便冻住
+            freezePrefix(settings)
+            return buildMessages(system, settings)
+        }
+        val tail = if (frozenOffset in 0..wireHistory.size) {
+            wireHistory.subList(frozenOffset, wireHistory.size)
+        } else {
+            emptyList()
+        }
+        return listOf(WireMessage(role = "system", content = system)) + prefix + tail
+    }
+
+    /**
+     * 冻住这一轮的前缀：只在这个时刻做一次截断和修补，之后不再动。
+     * 工具结果、assistant 的 tool_calls 都追加在它后面，前缀字节不变，缓存才吃得满。
+     */
+    private fun freezePrefix(settings: AiSettings) {
+        val turns = settings.historyTurns.coerceIn(2, 40)
+        // 窗口别一轮一挪：历史超过「上限 + 余量」才整段丢掉一截。
+        // 每轮都 takeLast(n) 的话，多聊几句之后前缀每轮都在动，缓存永远吃不满
+        val slack = (turns / 2).coerceAtLeast(6)
+        val keep = if (wireHistory.size <= turns + slack) wireHistory.size else turns
+        frozenPrefix = sanitizeWire(wireHistory.takeLast(keep))
+        frozenOffset = wireHistory.size
     }
 
     private fun rebuildWire(messages: List<ChatMessage>): MutableList<WireMessage> {
@@ -774,13 +815,10 @@ class AiEngine(
      * 这里没有通用工具，只有一个人的账本。
      */
     private fun systemPrompt(settings: AiSettings): String {
-        val ledger = ledgerProvider()
-        val month = LedgerMath.latestMonth(ledger.entries, Fmt.currentMonth())
-        val summary = LedgerMath.summarize(ledger.entries, month)
         val skills = AiSkills.catalog(settings.skills)
 
         return buildString {
-            appendLine("你是 Stockpot 里的记账助手，住在用户自己的账本里。今天是 ${Fmt.today()}。")
+            appendLine("你是 Stockpot 里的记账助手，住在用户自己的账本里。")
             appendLine()
             appendLine("## 怎么说话")
             appendLine("- 像一个熟悉这份账本的人，不客套、不说「我来帮您」。")
@@ -812,13 +850,8 @@ class AiEngine(
                 "先调工具，真的没有再说明限制。")
             appendLine("- 遇到长期有效的信息（口味、作息、固定开销、称呼），或者用户说「记住」，就用 remember 存下来；一次一条。")
             appendLine("- 一次只改一件事。要改五笔就调五次，别攒成一个说不清的大改。")
-            appendLine()
-            appendLine("## 这份账本")
-            appendLine(LedgerTools.coverage(ledger))
-            appendLine(
-                "$month 概况：支出 ${Fmt.yuan(summary.expense)}，收入 ${Fmt.yuan(summary.income)}，" +
-                    "结余 ${Fmt.yuan(summary.net)}。",
-            )
+            // 账本现状不放在这里：它会随着每一笔新账变化，而系统提示词在最前面，
+            // 一改就整段缓存作废。这些数字改由每条提问末尾带过去（见 runtimeSnapshot）
             // 记忆放在技能前面：它是「这个人是谁」的一部分，比「怎么干活」更该先看到
             val memories = memoryStore?.state?.value.orEmpty()
             if (memories.isNotEmpty()) {
@@ -837,6 +870,26 @@ class AiEngine(
                 appendLine("## 用户自己加的规矩")
                 appendLine(settings.extraPrompt.trim())
             }
+        }
+    }
+
+    /**
+     * 这次提问时点的账本快照，拼在用户那句话后面。
+     *
+     * 为什么不放系统提示：系统提示在消息数组最前面，是缓存前缀的头一段；
+     * 账本一变（记账、导入、确认改动），前缀就变了，后面全部重算。
+     * 放在最后一条用户消息的尾部，前面的前缀（人设 + 历史）仍然命中。
+     */
+    private fun runtimeSnapshot(): String {
+        val ledger = ledgerProvider()
+        val month = LedgerMath.latestMonth(ledger.entries, Fmt.currentMonth())
+        val summary = LedgerMath.summarize(ledger.entries, month)
+        return buildString {
+            append("【账本现状】今天是 ").append(Fmt.today()).append('。')
+            append(LedgerTools.coverage(ledger)).append("。")
+            append("$month 概况：支出 ${Fmt.yuan(summary.expense)}，")
+            append("收入 ${Fmt.yuan(summary.income)}，结余 ${Fmt.yuan(summary.net)}。")
+            append("（这是提问时点的快照；要精确数字就调工具。）")
         }
     }
 

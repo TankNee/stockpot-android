@@ -146,8 +146,8 @@ fun AiScreen(
     vm: PotViewModel,
     onToast: (String) -> Unit = {},
     onOpenReview: () -> Unit = {},
-    /** 二级页开着的时候，底栏该收起来——不然它压在「就这样问」上面 */
-    onDetailOpen: (Boolean) -> Unit = {},
+    /** 点开一张建议卡：交给根布局去开二级页（那一层才盖得住顶栏和底栏） */
+    onOpenSuggestion: (AiSuggestion) -> Unit = {},
 ) {
     val state by vm.ai.state.collectAsStateWithLifecycle()
     val settings by vm.aiPrefs.collectAsStateWithLifecycle()
@@ -166,18 +166,6 @@ fun AiScreen(
     // 点开看大图的那张
     var viewer by remember { mutableStateOf<AiAttachment?>(null) }
 
-    // 建议的二级页。退出动画还在放的时候 detail 已经是 null 了，
-    // 所以另存一份「最后打开的那条」，动画过程中照着它画
-    var detail by remember { mutableStateOf<AiSuggestion?>(null) }
-    var kept by remember { mutableStateOf<AiSuggestion?>(null) }
-    LaunchedEffect(detail) { if (detail != null) kept = detail }
-
-    // 返回键先退二级页，而不是直接切 tab
-    BackHandler(enabled = detail != null) { detail = null }
-
-    LaunchedEffect(detail != null) { onDetailOpen(detail != null) }
-    // 切 tab 走了也要把底栏还回去，否则下次进来它是收着的
-    DisposableEffect(Unit) { onDispose { onDetailOpen(false) } }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -190,28 +178,13 @@ fun AiScreen(
         if (att == null) onToast("这个文件读不了，先转成 txt / csv / md") else pending = pending + att
     }
 
-    // 二级页打开时主页面往左退一点、压暗一点：两页之间有前后关系，不是一块盖上去
-    val depth by animateFloatAsState(
-        targetValue = if (detail != null) 1f else 0f,
-        animationSpec = tween(280, easing = FastOutSlowInEasing),
-        label = "aiDepth",
-    )
-
-    Box(Modifier.fillMaxSize()) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                translationX = -depth * 16.dp.toPx()
-                alpha = 1f - depth * 0.18f
-            },
-    ) {
+    Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
             when {
                 !configured -> AiSetupPrompt()
                 state.messages.isEmpty() -> AiWelcome(
                     model = settings.model,
-                    onOpen = { detail = it },
+                    onOpen = onOpenSuggestion,
                 )
 
                 else -> AiTranscript(
@@ -279,30 +252,6 @@ fun AiScreen(
             },
             onStop = { vm.ai.stop() },
         )
-    }
-
-        // 建议的二级页：整页从右边推进来，退出反着滑回去
-        AnimatedVisibility(
-            visible = detail != null,
-            enter = slideInHorizontally(
-                animationSpec = tween(300, easing = FastOutSlowInEasing),
-            ) { width -> width } + fadeIn(tween(180)),
-            exit = slideOutHorizontally(
-                animationSpec = tween(260, easing = FastOutSlowInEasing),
-            ) { width -> width } + fadeOut(tween(150)),
-        ) {
-            kept?.let { item ->
-                AiSuggestionDetail(
-                    item = item,
-                    onBack = { detail = null },
-                    onStart = {
-                        // 先关页面再发，不然输入框会在退场动画底下闪一下
-                        detail = null
-                        vm.ai.send(item.prompt)
-                    },
-                )
-            }
-        }
     }
 
     // 点图看大图：整屏黑底，点哪儿都关
@@ -702,21 +651,6 @@ private fun AiAvatar() {
 /* ------------------------------ 空态 ------------------------------ */
 
 /** 建议问题：直接点就发，省掉「我该问什么」这道坎 */
-/**
- * 空态里的四张建议卡。
- *
- * 点一下不是直接把那句话发出去，而是先开一个二级页：把「它会怎么做」「会用到什么」摊开，
- * 再决定要不要问。直接发出去看着利索，但用户其实不知道点下去会发生什么。
- */
-internal data class AiSuggestion(
-    val label: String,
-    val title: String,
-    val prompt: String,
-    val icon: ImageVector,
-    val points: List<String>,
-    val tools: List<String>,
-)
-
 private val aiSuggestions = listOf(
     AiSuggestion(
         label = "月度体检",
@@ -889,281 +823,6 @@ private fun SuggestionRow(
                 .clip(CircleShape)
                 .background(if (primary) colors.brand.copy(alpha = 0.16f) else colors.panel2)
                 .padding(horizontal = 8.dp, vertical = 4.dp),
-        )
-    }
-}
-
-/* ------------------------------ 建议的二级页 ------------------------------ */
-
-/**
- * 点开一张建议卡之后。
- *
- * 这页不是把提示词原样丢出去，而是先让人看清「它会怎么做」「会用到什么」「到底发出去哪句话」。
- * 主页面在底下往左退、压暗，两页之间有前后关系；返回键、返回按钮、左滑之外的点遮罩都不用。
- */
-@Composable
-private fun AiSuggestionDetail(
-    item: AiSuggestion,
-    onBack: () -> Unit,
-    onStart: () -> Unit,
-) {
-    val colors = LocalPotColors.current
-    var shown by remember(item.label) { mutableStateOf(false) }
-    LaunchedEffect(item.label) { shown = true }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.canvas)
-            // 吃掉点击：二级页盖住的地方不该把手指传给底下那页
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-            ) {},
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 12.dp, end = 16.dp, top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            AiCircleButton(icon = Icons.Outlined.ArrowBack, hint = "返回", onClick = onBack)
-            Spacer(Modifier.width(10.dp))
-            // 面包屑写建议名，不写「建议」两个字：下面的大标题已经说明内容了
-            Text(item.label, style = MaterialTheme.typography.labelMedium, color = colors.ink3)
-        }
-
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp),
-        ) {
-            Spacer(Modifier.height(18.dp))
-            AiPopIn(shown = shown, delay = 0) {
-                Box(
-                    Modifier
-                        .size(54.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(colors.brandTint),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        item.icon,
-                        contentDescription = null,
-                        tint = colors.brandInk,
-                        modifier = Modifier.size(26.dp),
-                    )
-                }
-            }
-            Spacer(Modifier.height(16.dp))
-            AiPopIn(shown = shown, delay = 40) {
-                Text(
-                    text = item.title,
-                    fontSize = 22.sp,
-                    lineHeight = 30.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.ink,
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            AiPopIn(shown = shown, delay = 80) {
-                Text(
-                    text = "发出去之前可以先回输入框改措辞。它只会查账本，不会动任何数据。",
-                    fontSize = 13.sp,
-                    lineHeight = 20.sp,
-                    color = colors.ink3,
-                )
-            }
-
-            Spacer(Modifier.height(22.dp))
-            AiPopIn(shown = shown, delay = 110) { SectionCaption("它会这么做") }
-            item.points.forEachIndexed { index, point ->
-                AiPopIn(shown = shown, delay = 140 + index * 55) {
-                    Row(Modifier.padding(vertical = 5.dp)) {
-                        Box(
-                            Modifier
-                                .padding(top = 1.dp)
-                                .size(20.dp)
-                                .clip(CircleShape)
-                                .background(colors.panel2),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("${index + 1}", fontSize = 10.5.sp, color = colors.ink3)
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = point,
-                            fontSize = 14.sp,
-                            lineHeight = 21.sp,
-                            color = colors.ink2,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(18.dp))
-            AiPopIn(shown = shown, delay = 320) {
-                SectionCaption("会用到")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item.tools.forEach { tool ->
-                        Text(
-                            text = tool,
-                            fontSize = 11.5.sp,
-                            color = colors.ink3,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(colors.panel2)
-                                .padding(horizontal = 9.dp, vertical = 4.dp),
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(20.dp))
-            AiPopIn(shown = shown, delay = 360) {
-                SectionCaption("将发送")
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.panel)
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                ) {
-                    Box(
-                        Modifier
-                            .width(2.dp)
-                            .height(18.dp)
-                            .clip(RoundedCornerShape(1.dp))
-                            .background(colors.brand.copy(alpha = 0.5f)),
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = "「${item.prompt}」",
-                        fontSize = 14.5.sp,
-                        lineHeight = 22.sp,
-                        color = colors.ink,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-            Spacer(Modifier.height(28.dp))
-        }
-
-        // 底部主按钮。留 96dp 是因为底栏是浮在页面上的，别让它压住按钮
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(top = 8.dp, bottom = 20.dp),
-        ) {
-            AiPrimaryButton(text = "就这样问", onClick = onStart)
-        }
-    }
-}
-
-@Composable
-private fun SectionCaption(text: String) {
-    val colors = LocalPotColors.current
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelMedium,
-        color = colors.ink3,
-        modifier = Modifier.padding(bottom = 8.dp),
-    )
-}
-
-/** 进入时一段一段浮上来：和空态那排建议卡同一个节奏，不整页糊上去 */
-@Composable
-private fun AiPopIn(shown: Boolean, delay: Int, content: @Composable () -> Unit) {
-    AnimatedVisibility(
-        visible = shown,
-        enter = fadeIn(tween(260, delayMillis = delay, easing = FastOutSlowInEasing)) +
-            slideInVertically(tween(260, delayMillis = delay, easing = FastOutSlowInEasing)) { it / 4 },
-    ) {
-        content()
-    }
-}
-
-/** 顶栏那颗圆钮：按下去缩到 0.9，松手弹回来 */
-@Composable
-private fun AiCircleButton(icon: ImageVector, hint: String, onClick: () -> Unit) {
-    val colors = LocalPotColors.current
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.9f else 1f,
-        animationSpec = spring(dampingRatio = 0.5f, stiffness = 800f),
-        label = "circleScale",
-    )
-    Box(
-        modifier = Modifier
-            .size(38.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(CircleShape)
-            .background(if (pressed) colors.panel2 else colors.panel)
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, contentDescription = hint, tint = colors.ink2, modifier = Modifier.size(19.dp))
-    }
-}
-
-/** 主按钮：按下去缩一点、颜色压深一点，松手弹回来 */
-@Composable
-private fun AiPrimaryButton(text: String, onClick: () -> Unit) {
-    val colors = LocalPotColors.current
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.975f else 1f,
-        animationSpec = spring(dampingRatio = 0.5f, stiffness = 700f),
-        label = "primaryScale",
-    )
-    val background by animateColorAsState(
-        targetValue = if (pressed) colors.brandInk else colors.brand,
-        animationSpec = tween(120),
-        label = "primaryTint",
-    )
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(52.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(RoundedCornerShape(16.dp))
-            .background(background)
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick,
-            )
-            .padding(horizontal = 20.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = text,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-            color = colors.onBrand,
-            modifier = Modifier.weight(1f),
-        )
-        Icon(
-            Icons.Filled.ArrowUpward,
-            contentDescription = null,
-            tint = colors.onBrand,
-            modifier = Modifier.size(18.dp),
         )
     }
 }

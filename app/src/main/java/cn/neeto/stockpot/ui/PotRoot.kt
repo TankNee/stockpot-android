@@ -127,6 +127,8 @@ import cn.neeto.stockpot.ui.components.rememberHaptics
 import cn.neeto.stockpot.ui.screens.AccountScreen
 import cn.neeto.stockpot.ui.screens.AiReviewOverlay
 import cn.neeto.stockpot.ui.screens.AiScreen
+import cn.neeto.stockpot.ui.screens.AiSuggestion
+import cn.neeto.stockpot.ui.screens.AiSuggestionPage
 import cn.neeto.stockpot.ui.screens.AiSettingsScreen
 import cn.neeto.stockpot.ui.screens.AssetsScreen
 import cn.neeto.stockpot.ui.screens.CategoriesScreen
@@ -321,8 +323,11 @@ fun PotRoot(
     var aiHistoryOpen by remember { mutableStateOf(false) }
     // AI 改完账的确认页：压在整页之上，连状态栏一起接管
     var aiReviewOpen by remember { mutableStateOf(false) }
-    // AI 建议的二级页开着时，底栏收起来：它要占满整页
-    var aiDetailOpen by remember { mutableStateOf(false) }
+    // AI 建议的二级页：整页盖住外壳，和「挑一笔」同一层
+    var aiSuggestion by remember { mutableStateOf<AiSuggestion?>(null) }
+    // 退出动画还在放的时候上面已经是 null 了，留一份最后打开的那条照着画
+    var suggestionHold by remember { mutableStateOf<AiSuggestion?>(null) }
+    SideEffect { if (aiSuggestion != null) suggestionHold = aiSuggestion }
     // 长按某一行流水之后等确认的那一条
     var pendingDelete by remember { mutableStateOf<Entry?>(null) }
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
@@ -469,8 +474,10 @@ fun PotRoot(
 
     // 叠加页之间也有层级：项目详情返回项目列表，项目列表返回原 tab；
     // 退回 tab 之后继续按返回，就按访问轨迹一层层往回走。
-    BackHandler(enabled = aiReviewOpen || aiHistoryOpen || overlay || trail.size > 1) {
-        if (aiReviewOpen) {
+    BackHandler(enabled = aiSuggestion != null || aiReviewOpen || aiHistoryOpen || overlay || trail.size > 1) {
+        if (aiSuggestion != null) {
+            aiSuggestion = null
+        } else if (aiReviewOpen) {
             aiReviewOpen = false
         } else if (aiHistoryOpen) {
             aiHistoryOpen = false
@@ -570,6 +577,14 @@ fun PotRoot(
 
     val stateHolder = rememberSaveableStateHolder()
 
+    // AI 建议页推上来时，下面那页往左让一格：有了这点位移，过场读起来才是「推进去」，
+    // 而不是一块不透明的页面直接压上来
+    val suggestionPush by animateFloatAsState(
+        targetValue = if (aiSuggestion != null) 1f else 0f,
+        animationSpec = tween(300, easing = FastOutSlowInEasing),
+        label = "suggestionPush",
+    )
+
     // 编辑页展开时后面这一页要缩一点：跟 iOS 推一张卡片上来时后面的页面后退一格是同一个意思，
     // 有这一下，前后两个场景才有层次，而不是两张全屏图硬叠在一起。圆角跟着一起收。
     val backCornerPx = with(LocalDensity.current) { 30.dp.toPx() }
@@ -597,6 +612,7 @@ fun PotRoot(
                             clip = true
                             shape = RoundedCornerShape(CornerSize(backCornerPx * t))
                         }
+                        translationX = -suggestionPush * 18.dp.toPx()
                     },
             ) {
                 Column(Modifier.fillMaxSize()) {
@@ -717,7 +733,7 @@ fun PotRoot(
                                         vm = vm,
                                         onToast = { toast = it },
                                         onOpenReview = { aiReviewOpen = true },
-                                        onDetailOpen = { aiDetailOpen = it },
+                                        onOpenSuggestion = { aiSuggestion = it },
                                     )
 
                                     current == ROUTE_AI_SETTINGS -> AiSettingsScreen(
@@ -1084,8 +1100,7 @@ fun PotRoot(
                     // 键盘弹起时不退场：它本来就被键盘盖住了，退场只会在键盘落下那一刻
                     // 先空一拍再滑回来——那半拍就是看着"卡"的来源。让它待着，
                     // 键盘一走就是自然露出来，输入框同时落回它上面
-                    // AI 的建议二级页要占满整页，底栏这时候也让开
-                    visible = !overlay && !aiDetailOpen,
+                    visible = !overlay,
                     enter = slideInVertically(
                         animationSpec = tween(200, easing = FastOutSlowInEasing),
                     ) { height -> height } + fadeIn(tween(150)),
@@ -1197,6 +1212,31 @@ fun PotRoot(
                 }
             }
 
+            // AI 的建议二级页：和「挑一笔」同一层——整页从右边推进来，顶栏和 tab 一起盖住。
+            // 之前放在 AI 页内容区里叠一块，顶栏还露着，看着像弹层而不是「进去了」
+            val suggesting = aiSuggestion ?: suggestionHold
+            AnimatedVisibility(
+                visible = aiSuggestion != null,
+                enter = slideInHorizontally(
+                    animationSpec = tween(300, easing = FastOutSlowInEasing),
+                ) { width -> width } + fadeIn(tween(180)),
+                exit = slideOutHorizontally(
+                    animationSpec = tween(260, easing = FastOutSlowInEasing),
+                ) { width -> width } + fadeOut(tween(150)),
+            ) {
+                if (suggesting != null) {
+                    AiSuggestionPage(
+                        item = suggesting,
+                        onBack = { aiSuggestion = null },
+                        onStart = {
+                            // 先关页再发：不然输入框会在退场动画底下闪一下
+                            aiSuggestion = null
+                            vm.ai.send(suggesting.prompt)
+                        },
+                    )
+                }
+            }
+
             // 对话记录侧边栏：压在整页之上（连顶栏一起盖），从左边推出来。
             // 只在 AI 页会被打开，但仍然放在根布局这一层——放在页面里的话，
             // 它只能盖到内容区，顶栏和底栏会露在外面，看着像个半成品
@@ -1220,6 +1260,8 @@ fun PotRoot(
                         toast = "已放弃，账本没动"
                     },
                     onDismiss = { aiReviewOpen = false },
+                    // 确认页里新建分类，走的还是账本那条写入口
+                    onAddCategory = { name -> vm.addCategory(name, "", "") },
                 )
             }
 

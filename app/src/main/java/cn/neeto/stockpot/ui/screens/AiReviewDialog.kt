@@ -3,6 +3,7 @@ package cn.neeto.stockpot.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,10 +21,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.neeto.stockpot.core.ai.AiEdit
 import cn.neeto.stockpot.core.ai.AiEdits
+import cn.neeto.stockpot.core.model.Kind
 import cn.neeto.stockpot.core.model.Ledger
 import cn.neeto.stockpot.ui.components.PotPillButton
 import cn.neeto.stockpot.ui.components.PotSheet
@@ -64,6 +68,8 @@ fun AiReviewOverlay(
     onApply: () -> Unit,
     onReject: () -> Unit,
     onDismiss: () -> Unit,
+    /** 分类选择器里「新建」走的是外层那条路：直接写账本，和编辑页一致 */
+    onAddCategory: (String) -> Unit = {},
 ) {
     val colors = LocalPotColors.current
     var editing by remember { mutableStateOf<AiEdit?>(null) }
@@ -162,12 +168,14 @@ fun AiReviewOverlay(
     val target = editing
     if (target != null) {
         EditFieldsSheet(
+            ledger = ledger,
             edit = target,
             onDismiss = { editing = null },
             onSave = { next ->
                 onUpdate(next)
                 editing = null
             },
+            onAddCategory = onAddCategory,
         )
     }
 }
@@ -259,16 +267,26 @@ private fun EditCard(
     }
 }
 
-/** 改一处的字段表单：只画这个实体会用到的字段，金额一律按元 */
+/**
+ * 改一处的字段表单。
+ *
+ * 关键点：**字段不能是一个纯输入框**。分类、账户、项目、日期在编辑页里都有自己的选择器
+ * （分类还带图标和新建），在这里退化成打字，用户既不知道该打什么，也打不进一个合法值。
+ * 所以这一层只负责「调用外层的选择器」，选完把值写回字段。
+ */
 @Composable
 private fun EditFieldsSheet(
+    ledger: Ledger,
     edit: AiEdit,
     onDismiss: () -> Unit,
     onSave: (AiEdit) -> Unit,
+    onAddCategory: (String) -> Unit = {},
 ) {
     val colors = LocalPotColors.current
     val specs = AiEdits.fieldsFor(edit.entity)
     var draft by remember(edit.id) { mutableStateOf(edit.fields) }
+    // 正在用哪个选择器；空串表示没开
+    var picking by remember(edit.id) { mutableStateOf("") }
 
     PotSheet(onDismiss = onDismiss) {
         Text("改这处", style = MaterialTheme.typography.titleLarge, color = colors.ink)
@@ -286,12 +304,28 @@ private fun EditFieldsSheet(
         ) {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(specs, key = { it.key }) { spec ->
-                    SheetField(
-                        label = spec.label,
-                        value = draft[spec.key].orEmpty(),
-                        placeholder = spec.hint,
-                        onValueChange = { draft = draft + (spec.key to it) },
-                    )
+                    when {
+                        // 这四个字段一律走选择器，不给人打字的机会
+                        spec.key in setOf("date", "category", "account", "project") -> PickerField(
+                            label = spec.label,
+                            value = draft[spec.key].orEmpty(),
+                            placeholder = spec.hint,
+                            onClick = { picking = spec.key },
+                        )
+
+                        spec.key == "kind" -> KindPicker(
+                            entity = edit.entity,
+                            value = draft[spec.key].orEmpty(),
+                            onChange = { draft = draft + (spec.key to it) },
+                        )
+
+                        else -> SheetField(
+                            label = spec.label,
+                            value = draft[spec.key].orEmpty(),
+                            placeholder = spec.hint,
+                            onValueChange = { draft = draft + (spec.key to it) },
+                        )
+                    }
                 }
             }
         }
@@ -305,4 +339,139 @@ private fun EditFieldsSheet(
         }
         Spacer(Modifier.height(8.dp))
     }
+
+    when (picking) {
+        "date" -> DatePickerSheet(
+            value = draft["date"].orEmpty(),
+            onDismiss = { picking = "" },
+            onPick = { picked ->
+                draft = draft + ("date" to picked)
+                picking = ""
+            },
+        )
+
+        "category" -> CategoryPickerDialog(
+            ledger = ledger,
+            // 收入那笔要给收入的分类树；规则不分收支，用 TRANSFER 让它把整棵树都列出来
+            kind = when (edit.entity) {
+                AiEdits.ENTITY_RULE -> Kind.TRANSFER
+                else -> draft["kind"].orEmpty().ifBlank { Kind.EXPENSE }
+            },
+            selected = draft["category"].orEmpty(),
+            onDismiss = { picking = "" },
+            onPick = { path ->
+                draft = draft + ("category" to path)
+                picking = ""
+            },
+            onAddCategory = { name ->
+                // 新建分类和编辑页一样：先落账本，再把它选上
+                onAddCategory(name)
+                draft = draft + ("category" to name)
+                picking = ""
+            },
+        )
+
+        "account" -> AccountPickerDialog(
+            options = ledger.wallets.map { it.name }.distinct().sorted(),
+            selected = draft["account"].orEmpty(),
+            onDismiss = { picking = "" },
+            onPick = { name ->
+                draft = draft + ("account" to name)
+                picking = ""
+            },
+        )
+
+        "project" -> ProjectPickerSheet(
+            projects = ledger.projects,
+            selectedId = AiEdits.projectIdOf(ledger, draft["project"].orEmpty()).orEmpty(),
+            onDismiss = { picking = "" },
+            onPick = { id ->
+                val name = ledger.projects.firstOrNull { it.id == id }?.name.orEmpty()
+                draft = draft + ("project" to name)
+                picking = ""
+            },
+        )
+    }
 }
+
+/** 只读的一行：点开去选，不在这儿打字 */
+@Composable
+private fun PickerField(
+    label: String,
+    value: String,
+    placeholder: String,
+    onClick: () -> Unit,
+) {
+    val colors = LocalPotColors.current
+    Column {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = colors.ink3)
+        Spacer(Modifier.height(5.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.panel2)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = value.replace("/", " · ").ifBlank { placeholder },
+                fontSize = 14.sp,
+                color = if (value.isBlank()) colors.ink3 else colors.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                Icons.Outlined.ChevronRight,
+                contentDescription = null,
+                tint = colors.ink3,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+/** 类型：账目三选一，账户是一串账户种类，都做成胶囊 */
+@Composable
+private fun KindPicker(entity: String, value: String, onChange: (String) -> Unit) {
+    val colors = LocalPotColors.current
+    val choices = if (entity == AiEdits.ENTITY_WALLET) {
+        listOf(
+            "debit" to "储蓄卡", "credit" to "信用卡", "cash" to "现金", "investment" to "投资",
+            "fund" to "基金", "insurance" to "保险", "lending" to "借出", "deposit" to "押金",
+            "pension" to "养老", "provident" to "公积金", "medical" to "医保", "other" to "其他",
+        )
+    } else if (entity == AiEdits.ENTITY_CATEGORY) {
+        // 分类只有收支两种，外加「都行」
+        listOf(Kind.EXPENSE to "支出", Kind.INCOME to "收入", "" to "都行")
+    } else {
+        listOf(
+            Kind.EXPENSE to "支出", Kind.INCOME to "收入", Kind.TRANSFER to "转账",
+        )
+    }
+    Column {
+        Text("类型", style = MaterialTheme.typography.labelSmall, color = colors.ink3)
+        Spacer(Modifier.height(5.dp))
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            choices.forEach { (key, label) ->
+                val active = key == value
+                Text(
+                    text = label,
+                    fontSize = 12.5.sp,
+                    color = if (active) colors.brandInk else colors.ink3,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (active) colors.brandTint else colors.panel2)
+                        .clickable { onChange(key) }
+                        .padding(horizontal = 11.dp, vertical = 7.dp),
+                )
+            }
+        }
+    }
+}
+

@@ -568,28 +568,52 @@ fun EntryEditorScreen(
     }
 
     if (showDatePicker) {
-        val pickerState = rememberDatePickerState(initialSelectedDateMillis = Fmt.epochMillis(date))
-        val sheetColors = LocalPotColors.current
-        PotSheet(onDismiss = { showDatePicker = false }) {
-            Text("选择日期", style = MaterialTheme.typography.titleLarge, color = sheetColors.ink)
-            Spacer(Modifier.height(6.dp))
-            DatePicker(
-                state = pickerState,
-                title = null,
-                headline = null,
-                showModeToggle = false,
-                colors = DatePickerDefaults.colors(containerColor = sheetColors.panel),
-            )
-            SheetActions(
-                confirmText = "确定",
-                danger = false,
-                onConfirm = {
-                    pickerState.selectedDateMillis?.let { date = Fmt.fromEpochMillis(it) }
-                    showDatePicker = false
-                },
-                onCancel = { showDatePicker = false },
-            )
-        }
+        DatePickerSheet(
+            value = date,
+            onDismiss = { showDatePicker = false },
+            onPick = {
+                date = it
+                showDatePicker = false
+            },
+        )
+    }
+}
+
+/**
+ * 选日期。
+ *
+ * 编辑页和 AI 的确认页共用同一张表：日期这种字段必须是同一种交互，
+ * 不然用户在两处看到两种日历，会以为其中一处不生效。
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+internal fun DatePickerSheet(
+    value: String,
+    onDismiss: () -> Unit,
+    onPick: (String) -> Unit,
+) {
+    val pickerState = rememberDatePickerState(
+        initialSelectedDateMillis = Fmt.epochMillis(value.ifBlank { Fmt.today() }),
+    )
+    val colors = LocalPotColors.current
+    PotSheet(onDismiss = onDismiss) {
+        Text("选择日期", style = MaterialTheme.typography.titleLarge, color = colors.ink)
+        Spacer(Modifier.height(6.dp))
+        DatePicker(
+            state = pickerState,
+            title = null,
+            headline = null,
+            showModeToggle = false,
+            colors = DatePickerDefaults.colors(containerColor = colors.panel),
+        )
+        SheetActions(
+            confirmText = "确定",
+            danger = false,
+            onConfirm = {
+                pickerState.selectedDateMillis?.let { onPick(Fmt.fromEpochMillis(it)) }
+            },
+            onCancel = onDismiss,
+        )
     }
 }
 
@@ -868,7 +892,7 @@ private fun PickerField(
 
 /** 账户列表：钱包里勾了「记账时可被选择」的在前，导入识别的账户名垫后。 */
 @Composable
-private fun AccountPickerDialog(
+internal fun AccountPickerDialog(
     options: List<String>,
     selected: String,
     onDismiss: () -> Unit,
@@ -971,7 +995,7 @@ private fun AccountPickerDialog(
 
 /** 项目选择：项目名可以很长，一行一个，选中的打勾。 */
 @Composable
-private fun ProjectPickerSheet(
+internal fun ProjectPickerSheet(
     projects: List<Project>,
     selectedId: String,
     onDismiss: () -> Unit,
