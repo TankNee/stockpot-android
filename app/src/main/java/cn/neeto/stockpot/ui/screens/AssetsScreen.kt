@@ -17,7 +17,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -85,16 +87,16 @@ fun AssetsScreen(
     var openItemId by remember { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxWidth()) {
-        // 资金 / 物品：钱和东西是两套账，用一栏切换分开放，
-        // 免得「净资产」里混进一堆球鞋和相机
-        Segmented(
-            options = listOf(PANE_FUNDS to "资金", PANE_ITEMS to "物品"),
-            selected = pane,
-            onSelect = { pane = it },
+        // 资金 / 物品：钱和东西是两套账，分开放。
+        // 只有两格，不用铺满一行——做成右上角一颗小胶囊，把整条横向空间留给内容
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-        )
+                .padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            PaneSwitch(pane = pane, onSelect = { pane = it })
+        }
         when (pane) {
             PANE_ITEMS -> ItemsContent(
                 items = ledger.items,
@@ -500,5 +502,59 @@ private fun WalletRow(wallet: Wallet, onClick: () -> Unit) {
             tint = colors.ink3,
             modifier = Modifier.size(17.dp),
         )
+    }
+}
+
+/**
+ * 「资金 / 物品」的小切换。
+ *
+ * 只有两格，不值得占满一行——原来那条整宽分段把第一张卡片往下压了 40dp，
+ * 还显得比页面主体重。现在是右上角一颗小胶囊：图标 + 两个字，高 28dp。
+ */
+@Composable
+private fun PaneSwitch(pane: String, onSelect: (String) -> Unit) {
+    val colors = LocalPotColors.current
+    val haptics = rememberHaptics()
+    val options = listOf(
+        Triple(PANE_FUNDS, "资金", Icons.Outlined.AccountBalanceWallet),
+        Triple(PANE_ITEMS, "物品", Icons.Outlined.Inventory2),
+    )
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(colors.panel2)
+            .padding(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        options.forEach { (value, label, icon) ->
+            val active = pane == value
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (active) colors.panel else Color.Transparent)
+                    .clickable {
+                        if (!active) haptics(Haptic.Tap)
+                        onSelect(value)
+                    }
+                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = if (active) colors.brand else colors.ink3,
+                    modifier = Modifier.size(13.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    label,
+                    fontSize = 12.sp,
+                    color = if (active) colors.ink else colors.ink3,
+                    fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }

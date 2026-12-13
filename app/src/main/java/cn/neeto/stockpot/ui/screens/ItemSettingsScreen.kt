@@ -70,7 +70,29 @@ fun ItemSettingsScreen(
                     SectionTitle("展示图")
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "拍照之后在本机抠成白底、加一圈白边。照片不出这台手机，也不会上传。",
+                        "拍照之后抠成白底、加一圈白边。白边和留白都在本机算。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.ink3,
+                        lineHeight = 17.sp,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Text("谁来勾主体", style = MaterialTheme.typography.bodyMedium, color = colors.ink)
+                    Spacer(Modifier.height(8.dp))
+                    Segmented(
+                        options = listOf("local" to "本机", "cloud" to "服务器"),
+                        selected = prefs.itemCutoutMode,
+                        onSelect = { vm.setItemCutoutMode(it) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        if (prefs.itemCutoutMode == "cloud") {
+                            "照片会发到 ${vm.serverUrl} 上跑分割模型，背景再乱也能认出主体；" +
+                                "服务器没装模型或连不上时自动退回本机算法。"
+                        } else {
+                            "在本机用背景色泛洪抠图，照片不出这台手机；背景干净（桌面、白纸、纯色台面）时够用，" +
+                                "太乱会退回「相框」样子。"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.ink3,
                         lineHeight = 17.sp,

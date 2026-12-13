@@ -25,6 +25,7 @@ import cn.neeto.stockpot.core.item.CutoutSpec
 import cn.neeto.stockpot.core.item.ItemBackdrop
 import cn.neeto.stockpot.core.item.ItemFiles
 import cn.neeto.stockpot.core.item.LocalItemCutout
+import cn.neeto.stockpot.core.item.RemoteItemCutout
 import cn.neeto.stockpot.core.model.Candle
 import cn.neeto.stockpot.core.model.CategoryDef
 import cn.neeto.stockpot.core.model.CurvePoint
@@ -376,14 +377,31 @@ class PotViewModel(app: Application) : AndroidViewModel(app) {
                 val raw = BitmapFactory.decodeFile(path) ?: return@runCatching null
                 val scaled = ItemFiles.scaleTo(raw, 1600)
                 val photo = ItemFiles.saveSource(getApplication(), itemId, scaled)
-                val card = LocalItemCutout.render(scaled, itemCutoutSpec()).getOrNull()
+                val wantCloud = settings.state.value.itemCutoutMode == "cloud"
+                val card = (if (wantCloud) {
+                    remoteCutout.render(scaled, itemCutoutSpec()).getOrNull()
+                } else {
+                    null
+                }) ?: LocalItemCutout.render(scaled, itemCutoutSpec()).getOrNull()
                 val cutout = if (card != null) ItemFiles.saveCard(getApplication(), itemId, card) else ""
                 photo to cutout
             }.getOrNull()
         }
 
-    /** 生成白边展示图并落盘，返回（图, 文件名）。
+    /** 云端抠图的结果提示（失败退回本机时告诉用户一声） */
+    private val _itemNote = MutableStateFlow<String?>(null)
+    val itemNote: StateFlow<String?> = _itemNote
+
+    private val remoteCutout by lazy { RemoteItemCutout { settings.state.value.serverUrl } }
+
+    fun takeItemNote(): String? = _itemNote.value.also { _itemNote.value = null }
+
+    /**
+     * 生成白边展示图并落盘，返回（图, 文件名）。
      * 放 IO：一张 900px 的图要算几百毫秒；旧的那张顺手删掉，磁盘上只留一份。
+     *
+     * 设置里选了「云端」就先让自己的服务器勾主体，失败自动退回本机算法——
+     * 服务器没装模型、断网、图片太大，都不该让用户卡在「生成不出来」。
      */
     suspend fun makeItemCard(
         itemId: String,
@@ -391,7 +409,16 @@ class PotViewModel(app: Application) : AndroidViewModel(app) {
         spec: CutoutSpec = itemCutoutSpec(),
     ): Result<Pair<Bitmap, String>> = withContext(Dispatchers.IO) {
         runCatching {
-            val card = LocalItemCutout.render(source, spec).getOrThrow()
+            val wantCloud = settings.state.value.itemCutoutMode == "cloud"
+            _itemNote.value = null
+            val remote = if (wantCloud) {
+                remoteCutout.render(source, spec).onFailure {
+                    _itemNote.value = "云端抠图没成（${it.message ?: "网络不通"}），已改用本机算法"
+                }.getOrNull()
+            } else {
+                null
+            }
+            val card = remote ?: LocalItemCutout.render(source, spec).getOrThrow()
             val old = store.data.value.items.firstOrNull { it.id == itemId }?.cutout.orEmpty()
             val name = ItemFiles.saveCard(getApplication(), itemId, card)
             if (old.isNotEmpty() && old != name) ItemFiles.delete(getApplication(), old)
@@ -411,6 +438,8 @@ class PotViewModel(app: Application) : AndroidViewModel(app) {
     fun setItemCostMode(id: String) = settings.setItemCostMode(id)
 
     fun setItemCountInAssets(on: Boolean) = settings.setItemCountInAssets(on)
+
+    fun setItemCutoutMode(id: String) = settings.setItemCutoutMode(id)
 
     /* ------------------------------ 分类 ------------------------------ */
 

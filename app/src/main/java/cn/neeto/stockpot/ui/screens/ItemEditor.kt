@@ -115,6 +115,8 @@ fun ItemEditorSheet(
     var preview by remember { mutableStateOf<Bitmap?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    /** 「云端没成、已退回本机」这类提示，不是错误，用灰字 */
+    var hint by remember { mutableStateOf<String?>(null) }
     var pickingDate by remember { mutableStateOf(false) }
     var confirmingDelete by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(false) }
@@ -143,6 +145,7 @@ fun ItemEditorSheet(
                     preview = card
                     cutoutName = name
                     photoName = ItemFiles.sourceName(itemId)
+                    hint = vm.takeItemNote()
                     haptics(Haptic.Confirm)
                 },
                 onFailure = { error = it.message ?: "展示图没生成出来" },
@@ -311,6 +314,10 @@ fun ItemEditorSheet(
             error?.let {
                 Spacer(Modifier.height(8.dp))
                 Text(it, style = MaterialTheme.typography.labelSmall, color = colors.danger)
+            }
+            hint?.let {
+                Spacer(Modifier.height(6.dp))
+                Text(it, style = MaterialTheme.typography.labelSmall, color = colors.ink3, lineHeight = 16.sp)
             }
 
             Spacer(Modifier.height(14.dp))

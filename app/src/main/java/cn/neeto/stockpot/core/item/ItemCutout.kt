@@ -39,12 +39,14 @@ data class CutoutSpec(
 /**
  * 物品白边展示图的能力口子。
  *
- * 单独抽成接口，是因为这件事以后可能换实现：现在是在手机上算（不联网、
- * 照片不出设备），将来若要换成服务端抠图或端上模型，只要换一个实现类，
- * 界面和 AI 两侧一行都不用改。
+ * 两个实现：
+ * - [LocalItemCutout]：本机算法，离线、照片不出设备，背景干净时效果够用；
+ * - [RemoteItemCutout]：把图送到自己的服务器上跑分割模型，背景再乱也能抠准。
+ *
+ * 界面和 AI 两侧都只认这个接口，换实现时它们一行都不用改。
  */
 interface ItemCutout {
-    fun render(source: Bitmap, spec: CutoutSpec = CutoutSpec()): Result<Bitmap>
+    suspend fun render(source: Bitmap, spec: CutoutSpec = CutoutSpec()): Result<Bitmap>
 }
 
 /**
@@ -56,7 +58,7 @@ interface ItemCutout {
  */
 object LocalItemCutout : ItemCutout {
 
-    override fun render(source: Bitmap, spec: CutoutSpec): Result<Bitmap> = runCatching {
+    override suspend fun render(source: Bitmap, spec: CutoutSpec): Result<Bitmap> = runCatching {
         val work = ItemFiles.scaleTo(source, spec.maxSide)
         val w = work.width
         val h = work.height
@@ -73,7 +75,8 @@ object LocalItemCutout : ItemCutout {
             if (spec.mode == CutoutMode.CUT) error("这张图的背景太杂，认不出物品轮廓")
             return@runCatching frame(work, px, w, h, spec)
         }
-        cut(px, w, h, mask!!, spec)
+        val soft = blurAlpha(mask!!, w, h)
+        composeCard(px, w, h, mask, soft, spec)
     }
 
     /* ------------------------------ 背景估计 ------------------------------ */
@@ -210,7 +213,23 @@ object LocalItemCutout : ItemCutout {
 
     /* ------------------------------ 出图 ------------------------------ */
 
-    private fun cut(px: IntArray, w: Int, h: Int, mask: BooleanArray, spec: CutoutSpec): Bitmap {
+    /**
+     * 云端抠图回来的图已经是透明的（背景 alpha=0），这里把它的 alpha 当掩膜，
+     * 套上同一套白边和留白——两条路出来的卡片长得一样。
+     */
+    internal fun composeFromAlpha(foreground: Bitmap, spec: CutoutSpec): Bitmap {
+        val w = foreground.width
+        val h = foreground.height
+        if (w <= 2 || h <= 2) return foreground
+        val px = IntArray(w * h)
+        foreground.getPixels(px, 0, w, 0, 0, w, h)
+        val soft = IntArray(w * h) { (px[it] ushr 24) and 0xFF }
+        val mask = BooleanArray(w * h) { soft[it] > 8 }
+        return composeCard(px, w, h, mask, soft, spec)
+    }
+
+    /** 取包围盒：没有前景就返回 null */
+    internal fun boundsOf(mask: BooleanArray, w: Int, h: Int): IntArray? {
         var minX = w
         var minY = h
         var maxX = -1
@@ -224,25 +243,49 @@ object LocalItemCutout : ItemCutout {
             if (y < minY) minY = y
             if (y > maxY) maxY = y
         }
-        if (maxX < minX || maxY < minY) {
+        if (maxX < minX || maxY < minY) return null
+        return intArrayOf(minX, minY, maxX, maxY)
+    }
+
+    /**
+     * 拿一张「前景掩膜」合成展示图：主体原色 + 软边 alpha，外面扩一圈白边，四周留白。
+     *
+     * 本机算法和云端抠图共用这一段——[softAlpha] 是自己模糊出来的 0~255 软掩膜，
+     * 云端那边直接拿返回图的 alpha 通道填进来。所以两条路出来的卡片长得一模一样。
+     */
+    internal fun composeCard(
+        px: IntArray,
+        w: Int,
+        h: Int,
+        mask: BooleanArray,
+        softAlpha: IntArray,
+        spec: CutoutSpec,
+    ): Bitmap {
+        val box = boundsOf(mask, w, h)
+        if (box == null) {
             val plain = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             plain.setPixels(px, 0, w, 0, 0, w, h)
             return plain
         }
-        val bw = maxX - minX + 1
-        val bh = maxY - minY + 1
+        val minX = box[0]
+        val minY = box[1]
+        val bw = box[2] - minX + 1
+        val bh = box[3] - minY + 1
 
         // 裁到包围盒，后面的膨胀/羽化都在这一小块上做，省一半时间
         val local = BooleanArray(bw * bh)
+        val localSoft = IntArray(bw * bh)
         for (y in 0 until bh) {
             val row = (y + minY) * w + minX
-            for (x in 0 until bw) local[y * bw + x] = mask[row + x]
+            for (x in 0 until bw) {
+                local[y * bw + x] = mask[row + x]
+                localSoft[y * bw + x] = softAlpha[row + x]
+            }
         }
 
         val edge = spec.edgePx.coerceAtLeast(0)
         val dilated = if (edge > 0) dilate(local, bw, bh, edge) else local
-        val softAlpha = blurAlpha(local, bw, bh)
-        val softEdge = if (edge > 0) blurAlpha(dilated, bw, bh) else softAlpha
+        val softEdge = if (edge > 0) blurAlpha(dilated, bw, bh) else localSoft
 
         val pad = (maxOf(w, h) * spec.padding).toInt().coerceAtLeast(0) + edge
         val ow = bw + pad * 2
@@ -256,15 +299,14 @@ object LocalItemCutout : ItemCutout {
                 val lx = x - pad
                 out[y * ow + x] = if (lx in 0 until bw && ly in 0 until bh) {
                     val li = ly * bw + lx
-                    val a = softAlpha[li]
+                    val a = localSoft[li]
                     if (a > 0) {
-                        // 主体：原色 + 羽化 alpha，边缘不会有一圈硬锯齿
+                        // 主体：原色 + 软边 alpha，边缘不会有一圈硬锯齿
                         val c = px[(ly + minY) * w + (lx + minX)]
                         val alpha = a.coerceIn(0, 255)
-                        if (alpha == 255) c and 0x00FFFFFF or (255 shl 24) else
-                            (c and 0x00FFFFFF) or (alpha shl 24)
+                        (c and 0x00FFFFFF) or (alpha shl 24)
                     } else if (dilated[li]) {
-                        // 白边：主体外围那一圈，纯白
+                        // 白边：主体外围那一圈
                         val ea = softEdge[li].coerceIn(0, 255)
                         (0x00FFFFFF) or (ea shl 24)
                     } else {

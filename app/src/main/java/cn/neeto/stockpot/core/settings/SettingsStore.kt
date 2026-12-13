@@ -35,6 +35,11 @@ data class AppSettings(
     val itemCostMode: String = "day",
     /** 物品总值要不要算进资产页的净资产 */
     val itemCountInAssets: Boolean = false,
+    /**
+     * 抠图走哪儿：local 本机算法（离线）/ cloud 自己的服务器（认得更准，照片会上传）。
+     * 云端失败会自动退回本机，不会让用户卡在「生成不出来」。
+     */
+    val itemCutoutMode: String = "local",
 ) {
     companion object {
         val DEFAULT_SERVER: String = BuildConfig.DEFAULT_SERVER
@@ -60,6 +65,7 @@ class SettingsStore(context: Context) {
             itemBackdrop = prefs.getString("itemBackdrop", "transparent") ?: "transparent",
             itemCostMode = prefs.getString("itemCostMode", "day") ?: "day",
             itemCountInAssets = prefs.getBoolean("itemCountInAssets", false),
+            itemCutoutMode = prefs.getString("itemCutoutMode", "local") ?: "local",
         ),
     )
     val state: StateFlow<AppSettings> = _state.asStateFlow()
@@ -135,6 +141,13 @@ class SettingsStore(context: Context) {
     fun setItemCountInAssets(on: Boolean) {
         prefs.edit().putBoolean("itemCountInAssets", on).apply()
         _state.value = _state.value.copy(itemCountInAssets = on)
+    }
+
+    /** local 本机算 / cloud 走自己的服务器勾主体 */
+    fun setItemCutoutMode(id: String) {
+        val clean = if (id == "cloud") "cloud" else "local"
+        prefs.edit().putString("itemCutoutMode", clean).apply()
+        _state.value = _state.value.copy(itemCutoutMode = clean)
     }
 
     private fun readWords(): Set<String> {// 没存过（首次安装）用默认全开；存过空串就是用户主动全关了，别又给他打开

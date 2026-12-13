@@ -104,7 +104,7 @@ internal fun ItemsContent(
     val rows = remember(shown) { shown.chunked(2) }
 
     LazyColumn(
-        contentPadding = PaddingValues(top = 10.dp, bottom = 108.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 108.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "item-hero", contentType = "card") {
