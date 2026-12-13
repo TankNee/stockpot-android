@@ -1,6 +1,7 @@
 package cn.neeto.stockpot.core.ai
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -22,6 +23,15 @@ internal data class StreamDelta(
     val done: Boolean = false,
     /** 服务端把错误塞在流里（有些网关不返 4xx，而是 200 + error 对象） */
     val error: String = "",
+    /** 用量。开了 include_usage 之后，最后那个空 choices 的包里带 */
+    val usage: TokenUsage? = null,
+)
+
+/** 一次请求的用量。缓存命中各家字段名不同，这里统一成三个数 */
+data class TokenUsage(
+    val input: Int = 0,
+    val output: Int = 0,
+    val cached: Int = 0,
 )
 
 internal data class CallDelta(
@@ -55,7 +65,11 @@ internal fun parseSseLine(line: String): StreamDelta? {
     }
 
     val choice = runCatching { root["choices"]?.jsonArray?.firstOrNull()?.jsonObject }.getOrNull()
-        ?: return StreamDelta(done = root["choices"] == null && root.containsKey("usage"))
+    val usage = parseUsage(root)
+    if (choice == null) {
+        // 只有 usage 的包（stream_options.include_usage 的最后一条）：把数字带回去
+        return StreamDelta(done = root["choices"] == null && root.containsKey("usage"), usage = usage)
+    }
     val delta = choice["delta"] as? JsonObject
         ?: choice["message"] as? JsonObject
         ?: JsonObject(emptyMap())
@@ -83,6 +97,9 @@ internal fun parseSseLine(line: String): StreamDelta? {
     return StreamDelta(
         content = content,
         reasoning = reasoning,
+        // 最后一包常常「finish_reason + usage」一起给：这里必须带上，
+        // 否则 break 之前那一包被丢掉，用量永远是 0
+        usage = usage,
         calls = calls,
         done = choice["finish_reason"]?.jsonPrimitive?.contentOrNull in setOf("stop", "length", "tool_calls") &&
             content.isEmpty() && calls.isEmpty(),
@@ -100,6 +117,9 @@ internal class StreamAccumulator {
     private val reasoning = StringBuilder()
     private val calls = sortedMapOf<Int, MutableCall>()
 
+    var usage: TokenUsage? = null
+        private set
+
     private class MutableCall {
         var id = ""
         var name = ""
@@ -107,6 +127,7 @@ internal class StreamAccumulator {
     }
 
     fun apply(delta: StreamDelta) {
+        delta.usage?.let { usage = it }
         content.append(delta.content)
         reasoning.append(delta.reasoning)
         delta.calls.forEach { part ->
@@ -127,6 +148,29 @@ internal class StreamAccumulator {
             function = WireFunction(name = call.name, arguments = call.args.toString().ifBlank { "{}" }),
         )
     }
+}
+
+/**
+ * 用量。OpenAI 走 `prompt_tokens / completion_tokens`，
+ * DeepSeek 另外给 `prompt_cache_hit_tokens`，OpenAI 则塞在 `prompt_tokens_details.cached_tokens`。
+ * 三种都认，认不出来的字段就按 0。
+ */
+private fun parseUsage(root: JsonObject): TokenUsage? {
+    val usage = root["usage"] as? JsonObject ?: return null
+    fun int(vararg keys: String): Int = runCatching {
+        var node: JsonElement? = usage
+        keys.forEach { key ->
+            node = (node as? JsonObject)?.get(key)
+        }
+        node?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()?.toInt() ?: 0
+    }.getOrDefault(0)
+
+    val input = int("prompt_tokens")
+    val output = int("completion_tokens")
+    val cached = int("prompt_cache_hit_tokens").takeIf { it > 0 }
+        ?: int("prompt_tokens_details", "cached_tokens").takeIf { it > 0 }
+        ?: int("cached_tokens")
+    return if (input == 0 && output == 0) null else TokenUsage(input = input, output = output, cached = cached)
 }
 
 /**

@@ -305,6 +305,12 @@ fun AiSettingsScreen(
                         checked = prefs.foldReasoning,
                         onChange = { on -> vm.updateAi { it.copy(foldReasoning = on) } },
                     )
+                    AiSwitchRow(
+                        title = "显示用量",
+                        subtitle = "回答下面一行小字：token 数、缓存命中率、生成速度",
+                        checked = prefs.showUsage,
+                        onChange = { on -> vm.updateAi { it.copy(showUsage = on) } },
+                    )
                     Spacer(Modifier.height(6.dp))
                     // 自己加的规矩：人设里有几条硬性要求，这儿补的会接在后面
                     SheetField(

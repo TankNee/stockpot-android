@@ -73,7 +73,11 @@ fun AiReviewDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            // 铺到状态栏后面去：不然顶上那条会是半透明的灰，像没画完
+            decorFitsSystemWindows = false,
+        ),
     ) {
         Column(
             Modifier

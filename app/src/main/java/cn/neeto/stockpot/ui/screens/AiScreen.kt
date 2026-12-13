@@ -110,6 +110,7 @@ import cn.neeto.stockpot.ui.theme.PotCardShape
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -168,6 +169,7 @@ fun AiScreen(
                 else -> AiTranscript(
                     state = state,
                     showReasoning = settings.showReasoning,
+                    showUsage = settings.showUsage,
                     onRetry = { vm.ai.retry() },
                     onOpenImage = { viewer = it },
                 )
@@ -342,6 +344,7 @@ fun AiScreen(
 private fun AiTranscript(
     state: AiState,
     showReasoning: Boolean,
+    showUsage: Boolean,
     onRetry: () -> Unit,
     onOpenImage: (AiAttachment) -> Unit,
 ) {
@@ -367,6 +370,7 @@ private fun AiTranscript(
                 AiAssistantTurn(
                     message = message,
                     showReasoning = showReasoning,
+                    showUsage = showUsage,
                     // 只有最后一条还在跑的时候才显示打字点/光标，翻历史时不该有活的东西在闪
                     live = message.status == MsgStatus.STREAMING && message.id == last?.id,
                     onRetry = onRetry,
@@ -438,24 +442,34 @@ private fun AiUserBubble(message: ChatMessage, onOpenImage: (AiAttachment) -> Un
 private fun AiAssistantTurn(
     message: ChatMessage,
     showReasoning: Boolean,
+    showUsage: Boolean,
     live: Boolean,
     onRetry: () -> Unit,
 ) {
     val colors = LocalPotColors.current
-    // 一条回答拆成「过程」和「正文」两堆：过程随时能收，正文永远是主角
-    val reasoning = message.blocks.filterIsInstance<Block.Reasoning>()
-    val tools = message.blocks.filterIsInstance<Block.Tool>()
-    val answer = message.blocks.filterIsInstance<Block.Text>().joinToString("") { it.text }
-    val reasonMs = reasoning.sumOf { it.millis }
-    val running = live && message.status == MsgStatus.STREAMING
-    val hasProcess = (showReasoning && reasoning.isNotEmpty()) || tools.isNotEmpty()
+    val blocks = message.blocks
+    // 最后一段正文是「答案」，前面那些散在工具之间的都是旁白。
+    // 这样一轮问答读起来就是：想 → 查 → 说一句 → 再查 → 答，而不是把所有过程
+    // 堆在顶上、所有正文并成一块。pi agent 那种时间线也是这个形状。
+    val lastTextIndex = blocks.indexOfLast { it is Block.Text }
+    val finalText = (blocks.getOrNull(lastTextIndex) as? Block.Text)?.text.orEmpty()
+    val process = if (lastTextIndex >= 0) {
+        blocks.filterIndexed { index, _ -> index != lastTextIndex }
+    } else {
+        blocks
+    }
 
-    // 答案一开始出字，上面那堆过程就收起来；用户点过就以用户为准
+    val tools = process.filterIsInstance<Block.Tool>()
+    val reasonMs = process.filterIsInstance<Block.Reasoning>().sumOf { it.millis }
+    val running = live && message.status == MsgStatus.STREAMING
+
     var choice by rememberSaveable(message.id) { mutableStateOf<Boolean?>(null) }
-    val expanded = choice ?: (running && answer.isBlank())
+    // 跑的时候摊开：过程是一步步发生的，边跑边看才有意义；
+    // 正文一开始出字就收起来，把版面还给答案
+    val expanded = choice ?: (running && finalText.isBlank())
 
     Column(Modifier.fillMaxWidth()) {
-        if (hasProcess) {
+        if (process.isNotEmpty()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -480,24 +494,40 @@ private fun AiAssistantTurn(
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    if (showReasoning && reasoning.isNotEmpty()) {
-                        AiReasoningText(reasoning.joinToString("\n\n") { it.text })
+                    // 按发生顺序排：思考、旁白、工具卡，交替出现
+                    process.forEach { block ->
+                        when (block) {
+                            is Block.Reasoning -> if (showReasoning && block.text.isNotBlank()) {
+                                AiReasoningText(block.text)
+                            }
+
+                            is Block.Text -> if (block.text.isNotBlank()) {
+                                // 旁白：模型在动手前说的那句人话，比正文小一号、淡一档
+                                Text(
+                                    text = block.text.trim(),
+                                    fontSize = 13.5.sp,
+                                    lineHeight = 20.sp,
+                                    color = colors.ink3,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+
+                            is Block.Tool -> AiToolCard(block)
+                            else -> Unit
+                        }
                     }
-                    // 工具卡占满整行：它里面装的是入参和结果，缩进一格就读不下了
-                    tools.forEach { AiToolCard(it) }
                 }
             }
         }
 
-        // 还没吐出第一个字：三个点在过程条下面跳，说明请求已经出去了
-        if (live && message.blocks.isEmpty()) {
+        if (live && blocks.isEmpty()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(top = if (hasProcess) 6.dp else 0.dp),
+                modifier = Modifier.padding(top = if (process.isEmpty()) 0.dp else 6.dp),
             ) {
-                if (!hasProcess) {
+                if (process.isEmpty()) {
                     AiAvatar()
                     Spacer(Modifier.width(10.dp))
                 }
@@ -511,16 +541,27 @@ private fun AiAssistantTurn(
             }
         }
 
-        if (answer.isNotBlank()) {
-            if (hasProcess) Spacer(Modifier.height(12.dp))
+        if (finalText.isNotBlank()) {
+            if (process.isNotEmpty()) Spacer(Modifier.height(12.dp))
             MarkdownText(
-                text = if (running && message.blocks.lastOrNull() is Block.Text) answer + "▍" else answer,
+                text = if (running && lastTextIndex == blocks.lastIndex) finalText + "▍" else finalText,
                 large = true,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
 
-        message.blocks.filterIsInstance<Block.Error>().forEach { block ->
+        // 用量：入/出 token、缓存命中、生成速度。看不懂的人也不该被它打扰，所以很小很淡
+        if (showUsage && message.status == MsgStatus.DONE && message.outputTokens > 0) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = usageLine(message),
+                fontSize = 10.5.sp,
+                lineHeight = 14.sp,
+                color = colors.ink3.copy(alpha = 0.55f),
+            )
+        }
+
+        blocks.filterIsInstance<Block.Error>().forEach { block ->
             Spacer(Modifier.height(8.dp))
             BlockError(block.text, colors.danger)
         }
@@ -551,9 +592,23 @@ private fun AiAssistantTurn(
     }
 }
 
+/** 「入 1.2k · 出 320 · 缓存 78% · 42 tok/s」 */
+private fun usageLine(message: ChatMessage): String {
+    fun k(n: Int): String = if (n < 1000) "$n" else "%.1fk".format(n / 1000.0)
+    val parts = mutableListOf<String>()
+    if (message.inputTokens > 0) parts += "入 ${k(message.inputTokens)}"
+    if (message.outputTokens > 0) parts += "出 ${k(message.outputTokens)}"
+    if (message.cachedTokens > 0 && message.inputTokens > 0) {
+        parts += "缓存 ${(message.cachedTokens * 100.0 / message.inputTokens).roundToInt()}%"
+    }
+    if (message.elapsedMs > 0 && message.outputTokens > 0) {
+        parts += "%.0f tok/s".format(message.outputTokens * 1000.0 / message.elapsedMs)
+    }
+    return parts.joinToString(" · ")
+}
+
 @Composable
 private fun BlockError(text: String, tint: androidx.compose.ui.graphics.Color) {
-    val colors = LocalPotColors.current
     Box(
         Modifier
             .fillMaxWidth()

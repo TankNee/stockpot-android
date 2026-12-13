@@ -36,6 +36,8 @@ sealed interface LlmEvent {
         val content: String,
         val reasoning: String,
         val calls: List<WireToolCall>,
+        /** 这一轮的用量；服务端没给就是 null */
+        val usage: TokenUsage? = null,
     ) : LlmEvent
 
     data class Failed(val message: String) : LlmEvent
@@ -119,15 +121,11 @@ class LlmClient {
                             trySend(LlmEvent.Failed(delta.error))
                             return@use
                         }
-                        if (delta.reasoning.isNotEmpty()) {
-                            acc.apply(delta)
-                            trySend(LlmEvent.Reasoning(delta.reasoning))
-                        }
-                        if (delta.content.isNotEmpty()) {
-                            acc.apply(delta)
-                            trySend(LlmEvent.Text(delta.content))
-                        }
-                        if (delta.calls.isNotEmpty()) acc.apply(delta)
+                        // 先无条件收下：有的包只带 usage（最后一包就是），
+                        // 放在 if 里会被当成空包丢掉，用量就永远是 0
+                        acc.apply(delta)
+                        if (delta.reasoning.isNotEmpty()) trySend(LlmEvent.Reasoning(delta.reasoning))
+                        if (delta.content.isNotEmpty()) trySend(LlmEvent.Text(delta.content))
                         if (delta.done) break
                     }
                     if (!sawAnything) {
@@ -135,7 +133,7 @@ class LlmClient {
                         trySend(LlmEvent.Failed("接口没按流式回话。检查地址是不是指向了 /chat/completions"))
                         return@use
                     }
-                    trySend(LlmEvent.Finished(acc.contentText, acc.reasoningText, acc.toolCalls()))
+                    trySend(LlmEvent.Finished(acc.contentText, acc.reasoningText, acc.toolCalls(), acc.usage))
                 }
             } catch (e: CancellationException) {
                 // 用户按了停止，不算错
@@ -261,7 +259,8 @@ class LlmClient {
         if (streaming) {
             put("stream", true)
             // 各家对用量的回法不一样，这里不要；少一个字段少一处对不上的地方
-            putJsonObject("stream_options") { put("include_usage", false) }
+            // 要用量就得开这个：最后会补一条只有 usage 的空包
+            putJsonObject("stream_options") { put("include_usage", true) }
         }
         putJsonArray("messages") {
             messages.forEach { msg ->

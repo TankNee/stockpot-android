@@ -201,6 +201,20 @@ class AiTest {
     }
 
     @Test
+    fun `流里最后那包 usage 能解析出来`() {
+        // 网关把 finish_reason 和 usage 塞在同一包里，而且 delta 是空的
+        val delta = parseSseLine(
+            """data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1200,"completion_tokens":345,"prompt_cache_hit_tokens":900}}""",
+        )
+        assertEquals(1200, delta?.usage?.input)
+        assertEquals(345, delta?.usage?.output)
+        assertEquals(900, delta?.usage?.cached)
+        // 也有些实现只回一个纯 usage 包（choices 为空）
+        val only = parseSseLine("""data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":0}}""")
+        assertEquals(10, only?.usage?.input)
+    }
+
+    @Test
     fun `200 里包着的错误也要认出来`() {
         assertNull(bodyError("""{"choices":[{"message":{"content":"hi"}}]}"""))
         assertTrue(bodyError("""{"error":{"message":"no available channel"}}""")!!.contains("channel"))

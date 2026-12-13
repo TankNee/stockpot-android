@@ -38,7 +38,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.ShowChart
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -264,8 +275,8 @@ fun AiToolCard(block: Block.Tool) {
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ToolStateMark(state = block.state)
-            Spacer(Modifier.width(9.dp))
+            ToolIconBadge(name = block.name, running = running, failed = block.state == ToolState.FAILED)
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     text = block.title.ifBlank { block.name },
@@ -285,14 +296,16 @@ fun AiToolCard(block: Block.Tool) {
                     )
                 }
             }
+            ToolStateMark(state = block.state)
             if (block.millis > 0 && !running) {
+                Spacer(Modifier.width(6.dp))
                 Text(
                     text = "%.1fs".format(block.millis / 1000.0),
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.ink3,
                 )
-                Spacer(Modifier.width(4.dp))
             }
+            Spacer(Modifier.width(2.dp))
             val arrow by animateFloatAsState(
                 targetValue = if (open) 180f else 0f,
                 animationSpec = tween(180),
@@ -361,24 +374,73 @@ private fun LabeledBlock(label: String, text: String, tint: Color? = null) {
     }
 }
 
+/**
+ * 工具图标：一眼看出这次调的是什么。
+ *
+ * 查账、看持仓、上网、读手册、调 MCP、记事，形状都不一样——一串同名的小卡片
+ * 读起来像日志，有图标才是「它刚才干了件什么事」。
+ */
+@Composable
+private fun ToolIconBadge(name: String, running: Boolean, failed: Boolean) {
+    val colors = LocalPotColors.current
+    val write = name.startsWith("add_") || name.startsWith("update_") || name.startsWith("delete_")
+    val tint = when {
+        failed -> colors.danger
+        write -> colors.brandInk
+        else -> colors.ink2
+    }
+    val background = when {
+        failed -> colors.danger.copy(alpha = 0.10f)
+        write -> colors.brand.copy(alpha = 0.12f)
+        else -> colors.panel2
+    }
+    Box(
+        Modifier
+            .size(26.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(background),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            toolIcon(name),
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(15.dp),
+        )
+    }
+}
+
+internal fun toolIcon(name: String): ImageVector = when {
+    name.startsWith("mcp_") -> Icons.Outlined.Extension
+    name == "web_search" || name == "read_url" -> Icons.Outlined.Language
+    name == "load_skill" -> Icons.Outlined.MenuBook
+    name == "remember" || name == "forget" -> Icons.Outlined.Psychology
+    name.startsWith("add_") || name.startsWith("update_") || name.startsWith("delete_") -> Icons.Outlined.Edit
+    name.contains("wallet") || name.contains("account") -> Icons.Outlined.AccountBalanceWallet
+    name.contains("project") -> Icons.Outlined.FolderOpen
+    name.contains("categor") -> Icons.Outlined.Category
+    name.contains("stock") -> Icons.Outlined.ShowChart
+    else -> Icons.Outlined.ReceiptLong
+}
+
 /** 状态：转圈 / 打勾 / 叉 / 停止。切换时用 scale 弹一下，不然「跑完」这一下没人注意到 */
 @Composable
 private fun ToolStateMark(state: ToolState) {
     val colors = LocalPotColors.current
     Box(
-        modifier = Modifier.size(18.dp),
+        modifier = Modifier.size(14.dp),
         contentAlignment = Alignment.Center,
     ) {
         when (state) {
             ToolState.RUNNING -> CircularProgressIndicator(
-                modifier = Modifier.size(13.dp),
+                modifier = Modifier.size(11.dp),
                 strokeWidth = 1.6.dp,
                 color = colors.brand,
             )
 
             ToolState.DONE -> Box(
                 Modifier
-                    .size(16.dp)
+                    .size(14.dp)
                     .clip(CircleShape)
                     .background(colors.success.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center,

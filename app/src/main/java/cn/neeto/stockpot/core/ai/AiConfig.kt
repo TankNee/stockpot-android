@@ -43,6 +43,8 @@ data class AiSettings(
     val searchKey: String = "",
     /** DeepSeek 那种「搜索模型」的名字，各家网关的写法不太一样 */
     val searchModel: String = "deepseek-v3-search",
+    /** 回答底下那行小字：token 数、缓存命中、tok/s。不想看可以关 */
+    val showUsage: Boolean = true,
     /** 用户自己加的一段系统提示，跟在内置的人设后面 */
     val extraPrompt: String = "",
     /** 带进上下文的历史轮数：太多既费钱又容易把眼前的问题冲淡 */

@@ -509,8 +509,10 @@ class AiEngine(
         system: String,
         tools: List<AiTool>,
     ): RoundOutcome? {
+        val startedAt = System.currentTimeMillis()
         var content = ""
         var calls: List<WireToolCall> = emptyList()
+        var usage: TokenUsage? = null
         var reasoningStarted = 0L
         var reasoningIndex = -1
         // 正文和思考各自记一个块下标，流式时原地改那一块，而不是每来一个字就新加一块
@@ -548,6 +550,7 @@ class AiEngine(
                 is LlmEvent.Finished -> {
                     content = event.content
                     calls = event.calls
+                    usage = event.usage
                     if (reasoningIndex >= 0 && reasoningStarted > 0L) {
                         val millis = System.currentTimeMillis() - reasoningStarted
                         updateBlock(replyId, reasoningIndex) { block ->
@@ -557,6 +560,19 @@ class AiEngine(
                 }
 
                 is LlmEvent.Failed -> failed = event.message
+            }
+        }
+
+        // 把这一轮的用量和耗时记到消息上：多轮累加，界面上小字显示
+        val spent = System.currentTimeMillis() - startedAt
+        if (usage != null || spent > 0) {
+            updateReply(replyId) { msg ->
+                msg.copy(
+                    inputTokens = msg.inputTokens + (usage?.input ?: 0),
+                    outputTokens = msg.outputTokens + (usage?.output ?: 0),
+                    cachedTokens = msg.cachedTokens + (usage?.cached ?: 0),
+                    elapsedMs = msg.elapsedMs + spent,
+                )
             }
         }
 
@@ -769,11 +785,14 @@ class AiEngine(
             appendLine("- 任何具体数字都必须来自工具。问「这个月花了多少」先调 summarize_month；问某笔消费调 search_entries。")
             appendLine("- 一次查不全就多查几次：先看汇总，再钻进最大的那个分类。这是正常的，别偷懒。")
             appendLine("- 账本里查得到的事，不要上网搜；账本里没有的（行情、政策、汇率）才用 web_search。")
-            appendLine("- 你能记账、改账、删账，但**只有用户在这句话里明确要求时才动手**；没让他记就别记。")
+            appendLine("- 你能改账本：记一笔、改一笔、删一笔，也能增删改账户、项目和分类。**只有用户明确要求时才动手**。")
+            appendLine("- 所有改动都会先进「待确认箱」，用户在页面上点「应用」之后才真的写进账本。")
+            appendLine("  所以你要说的是「已经准备好，去页面上确认」，**不要说「改好了」**——你还没有改。")
             appendLine("- 记账用 add_entry：金额按元，日期不传就是今天。改和删要先 search_entries 拿到 [#短id]，再拿着它去改。")
+            appendLine("- 账户改动用 list_accounts 找 [#短id]；项目和分类分别用 list_projects、list_categories 找。")
             appendLine("- 删是不可逆的：用户说得含糊（「把那个删了」）就先问清楚是哪一笔，不要猜。")
             appendLine("- 遇到长期有效的信息（口味、作息、固定开销、称呼），或者用户说「记住」，就用 remember 存下来；一次一条。")
-            appendLine("- 动手之前一句话说清你要做什么，动完一句话说清做了什么、结果是什么。")
+            appendLine("- 一次只改一件事。要改五笔就调五次，别攒成一个说不清的大改。")
             appendLine()
             appendLine("## 这份账本")
             appendLine(LedgerTools.coverage(ledger))

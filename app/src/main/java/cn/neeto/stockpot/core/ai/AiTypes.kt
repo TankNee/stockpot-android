@@ -136,6 +136,13 @@ data class ChatMessage(
     val at: Long = 0L,
     val model: String = "",
     val status: MsgStatus = MsgStatus.DONE,
+    /** 这一轮一共花了多少 token（多轮工具调用是累加的） */
+    val inputTokens: Int = 0,
+    val outputTokens: Int = 0,
+    /** 其中命中缓存的输入 token */
+    val cachedTokens: Int = 0,
+    /** 从发出去到最后一个字，毫秒。算 tok/s 用 */
+    val elapsedMs: Long = 0,
 ) {
     val isUser: Boolean get() = role == ROLE_USER
 
