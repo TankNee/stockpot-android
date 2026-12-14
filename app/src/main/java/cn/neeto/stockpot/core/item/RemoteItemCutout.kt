@@ -41,7 +41,7 @@ class RemoteItemCutout(
             .build()
     }
 
-    override suspend fun render(source: Bitmap, spec: CutoutSpec): Result<Bitmap> =
+    override suspend fun render(source: Bitmap, spec: CutoutSpec): Result<CutoutOutcome> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val scaled = ItemFiles.scaleTo(source, spec.maxSide)

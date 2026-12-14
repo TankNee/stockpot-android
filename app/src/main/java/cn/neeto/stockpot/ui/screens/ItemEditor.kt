@@ -129,10 +129,20 @@ fun ItemEditorSheet(
         onDismiss()
     }
 
+    // 编辑已有物品时把原图读回来：「重新生成」要用它重算，
+    // 否则改完设置回到老物品上，那个按钮是灰的，只能重拍一张
+    LaunchedEffect(item?.photo) {
+        val name = item?.photo.orEmpty()
+        if (original == null && name.isNotEmpty()) {
+            original = withContext(Dispatchers.IO) { ItemFiles.load(context, name) }
+        }
+    }
+
     // 编辑已有物品时，先把存好的展示图读出来
-    val storedPreview by produceState<ImageBitmap?>(null, cutoutName) {
+    val storedPreview by produceState<ImageBitmap?>(null, cutoutName, photoName) {
         value = withContext(Dispatchers.IO) {
-            ItemFiles.load(context, cutoutName)?.asImageBitmap()
+            // cutout 可能指向一个已经被删掉的文件（重新生成后没保存），回落到原图
+            (ItemFiles.load(context, cutoutName) ?: ItemFiles.load(context, photoName))?.asImageBitmap()
         }
     }
 
@@ -452,7 +462,8 @@ fun ItemDetailSheet(
     var editing by remember { mutableStateOf(false) }
     val image by produceState<ImageBitmap?>(null, item.cutout, item.photo) {
         value = withContext(Dispatchers.IO) {
-            ItemFiles.load(context, item.cutout.ifEmpty { item.photo })?.asImageBitmap()
+            (ItemFiles.load(context, item.cutout.ifEmpty { item.photo }) ?: ItemFiles.load(context, item.photo))
+                ?.asImageBitmap()
         }
     }
     val days = ItemMath.daysOwned(item)

@@ -36,10 +36,12 @@ data class AppSettings(
     /** 物品总值要不要算进资产页的净资产 */
     val itemCountInAssets: Boolean = false,
     /**
-     * 抠图走哪儿：local 本机算法（离线）/ cloud 自己的服务器（认得更准，照片会上传）。
+     * 抠图走哪儿：cloud 自己的服务器（分割模型，背景再乱也认得准）/
+     * local 本机算法（离线、照片不出设备，背景干净时够用）。
+     * 默认云端：本机那套对浅色桌面、渐变背景很容易把桌面当成主体的一部分。
      * 云端失败会自动退回本机，不会让用户卡在「生成不出来」。
      */
-    val itemCutoutMode: String = "local",
+    val itemCutoutMode: String = "cloud",
     /**
      * AI 对话要不要跟着账号同步到自己的服务器。
      * 聊天记录比账本更私密，所以单独给一个开关（默认开，登录后才起作用）。
@@ -70,7 +72,7 @@ class SettingsStore(context: Context) {
             itemBackdrop = prefs.getString("itemBackdrop", "transparent") ?: "transparent",
             itemCostMode = prefs.getString("itemCostMode", "day") ?: "day",
             itemCountInAssets = prefs.getBoolean("itemCountInAssets", false),
-            itemCutoutMode = prefs.getString("itemCutoutMode", "local") ?: "local",
+            itemCutoutMode = prefs.getString("itemCutoutMode", "cloud") ?: "cloud",
             aiChatSync = prefs.getBoolean("aiChatSync", true),
         ),
     )

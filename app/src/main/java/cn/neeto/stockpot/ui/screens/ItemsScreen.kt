@@ -298,17 +298,19 @@ private fun ItemCard(
             ItemStatusBadge(item.status)
         }
         Spacer(Modifier.height(8.dp))
+        // 图区不另铺底色：白边图自带留白、原图直接铺开，
+        // 再垫一层 panel2 就会变成「卡片里又套一块色块」，看着背景叠背景
         Box(
             Modifier
                 .fillMaxWidth()
                 .height(92.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(colors.panel2),
+                .clip(RoundedCornerShape(12.dp)),
             contentAlignment = Alignment.Center,
         ) {
             ItemPhoto(
                 name = item.cutout.ifEmpty { item.photo },
-                modifier = Modifier.fillMaxWidth().height(92.dp).padding(6.dp),
+                fallback = item.photo,
+                modifier = Modifier.fillMaxWidth().height(92.dp),
             )
         }
         Spacer(Modifier.height(10.dp))
@@ -351,10 +353,20 @@ private fun itemCostLine(item: Item, daily: Long, perUse: Long, costMode: String
 
 @Composable
 internal fun ItemPhoto(name: String, modifier: Modifier = Modifier) {
+    ItemPhoto(name, fallback = "", modifier = modifier)
+}
+
+/**
+ * 展示图。`name` 读不出来时试 `fallback`——
+ * 之前「重新生成但没保存」会留下一份失效的 cutout 名，这里兜一层，
+ * 至少还能看到原图，而不是一个 📦。
+ */
+@Composable
+internal fun ItemPhoto(name: String, fallback: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val image by produceState<ImageBitmap?>(initialValue = null, name) {
+    val image by produceState<ImageBitmap?>(initialValue = null, name, fallback) {
         value = withContext(Dispatchers.IO) {
-            ItemFiles.load(context, name)?.asImageBitmap()
+            (ItemFiles.load(context, name) ?: ItemFiles.load(context, fallback))?.asImageBitmap()
         }
     }
     val bitmap = image

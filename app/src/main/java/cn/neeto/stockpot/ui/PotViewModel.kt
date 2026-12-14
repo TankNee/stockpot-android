@@ -318,8 +318,15 @@ class PotViewModel(app: Application) : AndroidViewModel(app) {
         return created
     }
 
-    fun updateItem(item: Item) = store.update {
-        it.copy(items = LedgerOps.updateItem(it.items, item))
+    fun updateItem(item: Item) {
+        val previous = store.data.value.items.firstOrNull { it.id == item.id }
+        store.update { it.copy(items = LedgerOps.updateItem(it.items, item)) }
+        // 换成新图了，旧的那张到这时候才真的没人引用
+        if (previous != null && previous.cutout.isNotEmpty() && previous.cutout != item.cutout) {
+            viewModelScope.launch(Dispatchers.IO) {
+                ItemFiles.delete(getApplication(), previous.cutout)
+            }
+        }
     }
 
     fun deleteItem(id: String) {
@@ -389,7 +396,7 @@ class PotViewModel(app: Application) : AndroidViewModel(app) {
                     remoteCutout.render(scaled, itemCutoutSpec()).getOrNull()
                 } else {
                     null
-                }) ?: LocalItemCutout.render(scaled, itemCutoutSpec()).getOrNull()
+                })?.bitmap ?: LocalItemCutout.render(scaled, itemCutoutSpec()).getOrNull()?.bitmap
                 val cutout = if (card != null) ItemFiles.saveCard(getApplication(), itemId, card) else ""
                 photo to cutout
             }.getOrNull()
@@ -425,11 +432,15 @@ class PotViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 null
             }
-            val card = remote ?: LocalItemCutout.render(source, spec).getOrThrow()
-            val old = store.data.value.items.firstOrNull { it.id == itemId }?.cutout.orEmpty()
-            val name = ItemFiles.saveCard(getApplication(), itemId, card)
-            if (old.isNotEmpty() && old != name) ItemFiles.delete(getApplication(), old)
-            card to name
+            val outcome = remote ?: LocalItemCutout.render(source, spec).getOrThrow()
+            if (!outcome.subjectFound) {
+                // 认不出主体就直接用原图（不再套白底白框），顺便告诉用户怎么才能抠出来
+                _itemNote.value = "这张没认出主体轮廓，先用原图；设置 → 物品里切到「服务器」可以抠得更准"
+            }
+            // 只存新的，别急着删旧的：用户可能点完重新生成又取消，
+            // 账本还指着旧文件，删了就变成「图不见了」
+            val name = ItemFiles.saveCard(getApplication(), itemId, outcome.bitmap)
+            outcome.bitmap to name
         }
     }
 

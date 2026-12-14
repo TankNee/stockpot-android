@@ -46,8 +46,15 @@ data class CutoutSpec(
  * 界面和 AI 两侧都只认这个接口，换实现时它们一行都不用改。
  */
 interface ItemCutout {
-    suspend fun render(source: Bitmap, spec: CutoutSpec = CutoutSpec()): Result<Bitmap>
+    /**
+     * [CutoutOutcome.subjectFound] 为 false 时 [CutoutOutcome.bitmap] 就是原图——
+     * 界面拿它提示「这张没认出主体」，别让用户以为白底图生成坏了。
+     */
+    suspend fun render(source: Bitmap, spec: CutoutSpec = CutoutSpec()): Result<CutoutOutcome>
 }
+
+/** 一次抠图的结果：图 + 到底认没认出主体 */
+data class CutoutOutcome(val bitmap: Bitmap, val subjectFound: Boolean)
 
 /**
  * 本机实现：从四边泛洪找背景，剩下的当主体，再往外扩一圈白边。
@@ -58,25 +65,27 @@ interface ItemCutout {
  */
 object LocalItemCutout : ItemCutout {
 
-    override suspend fun render(source: Bitmap, spec: CutoutSpec): Result<Bitmap> = runCatching {
+    override suspend fun render(source: Bitmap, spec: CutoutSpec): Result<CutoutOutcome> = runCatching {
         val work = ItemFiles.scaleTo(source, spec.maxSide)
         val w = work.width
         val h = work.height
-        if (w <= 2 || h <= 2) return@runCatching work
+        if (w <= 2 || h <= 2) return@runCatching CutoutOutcome(work, false)
+
+        // 「不抠」就是原图，不套白底白框：认不出主体时给一块白底方块，
+        // 比直接放原图难看得多，用户要的是「别搞那么多背景」
+        if (spec.mode == CutoutMode.FRAME) return@runCatching CutoutOutcome(work, false)
+
         val px = IntArray(w * h)
         work.getPixels(px, 0, w, 0, 0, w, h)
-
-        if (spec.mode == CutoutMode.FRAME) return@runCatching frame(work, px, w, h, spec)
-
         val backdrop = estimateBackdrop(px, w, h)
         val mask = foregroundMask(px, w, h, backdrop, spec.tolerance)
         val usable = mask != null && believable(mask)
         if (!usable) {
             if (spec.mode == CutoutMode.CUT) error("这张图的背景太杂，认不出物品轮廓")
-            return@runCatching frame(work, px, w, h, spec)
+            return@runCatching CutoutOutcome(work, false)
         }
         val soft = blurAlpha(mask!!, w, h)
-        composeCard(px, w, h, mask, soft, spec)
+        CutoutOutcome(composeCard(px, w, h, mask, soft, spec), true)
     }
 
     /* ------------------------------ 背景估计 ------------------------------ */
@@ -133,29 +142,35 @@ object LocalItemCutout : ItemCutout {
         val queue = IntArray(w * h)
         var head = 0
         var tail = 0
-        fun push(x: Int, y: Int) {
+        // 除了「和背景色像」，还允许「和已经判定成背景的邻居像」——
+        // 桌面上那种从白到灰的渐变，单看绝对色差会一路超标，
+        // 但每一步的局部差很小，跟着长过去就吃干净了
+        val localTolerance = (tolerance / 3).coerceAtLeast(12)
+        fun push(x: Int, y: Int, from: Int) {
             val i = y * w + x
             if (background[i]) return
-            if (distance(px[i], backdrop) > tolerance) return
+            val nearBackdrop = distance(px[i], backdrop) <= tolerance
+            val nearNeighbor = from >= 0 && distance(px[i], px[from]) <= localTolerance
+            if (!nearBackdrop && !nearNeighbor) return
             background[i] = true
             queue[tail++] = i
         }
         for (x in 0 until w) {
-            push(x, 0)
-            push(x, h - 1)
+            push(x, 0, -1)
+            push(x, h - 1, -1)
         }
         for (y in 0 until h) {
-            push(0, y)
-            push(w - 1, y)
+            push(0, y, -1)
+            push(w - 1, y, -1)
         }
         while (head < tail) {
             val i = queue[head++]
             val x = i % w
             val y = i / w
-            if (x > 0) push(x - 1, y)
-            if (x < w - 1) push(x + 1, y)
-            if (y > 0) push(x, y - 1)
-            if (y < h - 1) push(x, y + 1)
+            if (x > 0) push(x - 1, y, i)
+            if (x < w - 1) push(x + 1, y, i)
+            if (y > 0) push(x, y - 1, i)
+            if (y < h - 1) push(x, y + 1, i)
         }
         var bgCount = 0
         for (b in background) if (b) bgCount++
@@ -217,15 +232,19 @@ object LocalItemCutout : ItemCutout {
      * 云端抠图回来的图已经是透明的（背景 alpha=0），这里把它的 alpha 当掩膜，
      * 套上同一套白边和留白——两条路出来的卡片长得一样。
      */
-    internal fun composeFromAlpha(foreground: Bitmap, spec: CutoutSpec): Bitmap {
+    internal fun composeFromAlpha(foreground: Bitmap, spec: CutoutSpec): CutoutOutcome {
         val w = foreground.width
         val h = foreground.height
-        if (w <= 2 || h <= 2) return foreground
+        if (w <= 2 || h <= 2) return CutoutOutcome(foreground, false)
         val px = IntArray(w * h)
         foreground.getPixels(px, 0, w, 0, 0, w, h)
         val soft = IntArray(w * h) { (px[it] ushr 24) and 0xFF }
         val mask = BooleanArray(w * h) { soft[it] > 8 }
-        return composeCard(px, w, h, mask, soft, spec)
+        // 整张几乎不透明 = 服务端给的还是原图（或者解码时丢了 alpha）：
+        // 这时候再套白边就是把一整块照片框起来，不如直接交原图
+        val ratio = mask.count { it }.toFloat() / mask.size
+        if (ratio > 0.92f || ratio < 0.02f) return CutoutOutcome(foreground, false)
+        return CutoutOutcome(composeCard(px, w, h, mask, soft, spec), true)
     }
 
     /** 取包围盒：没有前景就返回 null */
@@ -315,24 +334,6 @@ object LocalItemCutout : ItemCutout {
                 } else {
                     back
                 }
-            }
-        }
-        return Bitmap.createBitmap(out, ow, oh, Bitmap.Config.ARGB_8888)
-    }
-
-    /**
-     * 抠不出来时的兜底：整张照片缩进一块白底卡里，圆角、白边。
-     * 至少「有个能看的展示图」，比给一张透明背景的糊图强。
-     */
-    private fun frame(source: Bitmap, px: IntArray, w: Int, h: Int, spec: CutoutSpec): Bitmap {
-        val pad = (maxOf(w, h) * spec.padding).toInt().coerceAtLeast(8) + spec.edgePx
-        val ow = w + pad * 2
-        val oh = h + pad * 2
-        val out = IntArray(ow * oh) { Color.WHITE }
-        for (y in 0 until h) {
-            for (x in 0 until w) {
-                val c = px[y * w + x]
-                out[(y + pad) * ow + (x + pad)] = c or (0xFF shl 24)
             }
         }
         return Bitmap.createBitmap(out, ow, oh, Bitmap.Config.ARGB_8888)
