@@ -4,6 +4,8 @@ import android.content.Context
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import java.io.File
 
 /**
@@ -36,6 +38,14 @@ class AiChatStore(context: Context) {
 
     /** 上一版只有一个会话，存在 chat.json 里。第一次启动时把它收进列表，别让老对话凭空消失 */
     private val legacyFile = File(dir, "chat.json")
+
+    /**
+     * 删掉的对话 id（墓碑）。
+     *
+     * 云端还有那份、别的设备也还有，不记一笔的话下次同步它自己就爬回来了。
+     * 只留最近一段，多了就丢最老的——一年前删的对话没人会为了它复活纠结。
+     */
+    private val deletedFile = File(dir, "chats-deleted.json")
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -88,6 +98,46 @@ class AiChatStore(context: Context) {
         // 上次是写着写着被杀掉的：那条消息还挂着「正在出字」，读回来得收个尾，
         // 否则界面上光标会一直闪
         if (msg.status == MsgStatus.STREAMING) msg.copy(status = MsgStatus.CANCELLED) else msg
+
+    /* ------------------------------ 同步 ------------------------------ */
+
+    /** 本机删过哪些对话。同步时告诉服务端「这些别再推回来」 */
+    fun loadDeleted(): Set<String> = runCatching {
+        if (!deletedFile.exists()) emptySet()
+        else json.decodeFromString(ListSerializer(Deletions.serializer()), deletedFile.readText())
+            .map { it.id }
+            .toSet()
+    }.getOrDefault(emptySet())
+
+    /**
+     * 记一条墓碑。同步到云端后会一直带着（服务端也是并集），
+     * 所以这里顺手裁到 200 条，别让一个小文件无限长。
+     */
+    fun markDeleted(id: String) {
+        if (id.isBlank()) return
+        val next = (loadDeleted() + id).toList().takeLast(200)
+        runCatching {
+            if (!dir.exists()) dir.mkdirs()
+            deletedFile.writeText(
+                json.encodeToString(ListSerializer(Deletions.serializer()), next.map(::Deletions)),
+            )
+        }
+    }
+
+    fun clearDeletions() {
+        runCatching { deletedFile.delete() }
+    }
+
+    /** 同步用：内存里的对话 → 可以直接塞进 HTTP 报文的 JSON 列表 */
+    fun encode(conversations: List<Conversation>): List<JsonObject> =
+        conversations.map { json.encodeToJsonElement(Conversation.serializer(), it).jsonObject }
+
+    fun decode(list: List<JsonObject>): List<Conversation> = list.mapNotNull { element ->
+        runCatching { json.decodeFromJsonElement(Conversation.serializer(), element) }.getOrNull()
+    }
+
+    @kotlinx.serialization.Serializable
+    private data class Deletions(val id: String)
 
     fun loadPending(): List<AiEdit> {
         if (!pendingFile.exists()) return emptyList()

@@ -361,7 +361,26 @@ class AiEngine(
         scope.launch(Dispatchers.IO) { chatStore.save(emptyList()) }
     }
 
+    /**
+     * 云端同步补过内容之后重读一遍存档：历史抽屉要能立刻看到另一台设备聊的那几段。
+     * 正在流式输出的这一段不换（换掉会把光标打断），只把列表刷新。
+     */
+    fun reloadConversations() {
+        scope.launch(Dispatchers.IO) {
+            val saved = chatStore.load()
+            _conversations.value = saved
+            val open = currentId ?: return@launch
+            val mine = saved.firstOrNull { it.id == open } ?: return@launch
+            // 只在这一轮没在跑的时候把消息换掉：跑着的时候换，replyId 会对不上
+            if (_state.value.busy) return@launch
+            wireHistory = rebuildWire(mine.messages)
+            _state.value = _state.value.copy(messages = mine.messages)
+        }
+    }
+
     fun deleteConversation(id: String) {
+        // 墓碑先记：云端和别的设备都有这一段，不记的话下次同步它自己就爬回来了
+        scope.launch(Dispatchers.IO) { chatStore.markDeleted(id) }
         _conversations.value = _conversations.value.filter { it.id != id }
         if (currentId == id) {
             currentId = null

@@ -42,6 +42,10 @@ class PotApp : Application() {
     lateinit var sync: SyncManager
         private set
 
+    /** AI 对话存档。同步那边和 AI 引擎用的是同一个实例，否则两边会互相覆盖 */
+    lateinit var aiChats: cn.neeto.stockpot.core.ai.AiChatStore
+        private set
+
     lateinit var updater: Updater
         private set
 
@@ -63,6 +67,7 @@ class PotApp : Application() {
         aiSettings = AiSettingsStore(this)
         aiMemory = AiMemoryStore(this)
         auth = AuthStore(this)
+        aiChats = cn.neeto.stockpot.core.ai.AiChatStore(this)
         val api = ApiClient()
         sync = SyncManager(
             api = api,
@@ -70,6 +75,7 @@ class PotApp : Application() {
             auth = auth,
             settings = settings,
             state = SyncStateStore(this),
+            chats = aiChats,
         )
         updater = Updater(this, api, settings)
         // 本地一改就告诉同步那边；没登录时它自己会忽略

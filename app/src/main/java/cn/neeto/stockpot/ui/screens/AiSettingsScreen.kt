@@ -90,6 +90,7 @@ fun AiSettingsScreen(
 ) {
     val colors = LocalPotColors.current
     val prefs by vm.aiPrefs.collectAsStateWithLifecycle()
+    val appPrefs by vm.prefs.collectAsStateWithLifecycle()
     val memories by vm.aiMemories.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
@@ -118,6 +119,22 @@ fun AiSettingsScreen(
                         subtitle = if (prefs.showTab) "现在能在底栏点进来" else "已隐藏，从这一页随时能打开",
                         checked = prefs.showTab,
                         onChange = { on -> vm.updateAi { it.copy(showTab = on) } },
+                    )
+                }
+            }
+
+            /* ---------------------------- 聊天记录 ---------------------------- */
+            item {
+                PotCard(padding = PaddingValues(0.dp)) {
+                    AiSwitchRow(
+                        title = "聊天记录同步",
+                        subtitle = if (appPrefs.aiChatSync) {
+                            "登录后同步到自己的服务器 · 换手机能接着聊，服务端只当中继"
+                        } else {
+                            "只存在这台手机上，不同步"
+                        },
+                        checked = appPrefs.aiChatSync,
+                        onChange = { vm.setAiChatSync(it) },
                     )
                 }
             }

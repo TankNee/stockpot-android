@@ -1,5 +1,7 @@
 package cn.neeto.stockpot.core.net
 
+import android.util.Log
+import cn.neeto.stockpot.core.ai.AiChatMerge
 import cn.neeto.stockpot.core.data.LedgerStore
 import cn.neeto.stockpot.core.model.Ledger
 import cn.neeto.stockpot.core.settings.Account
@@ -43,6 +45,8 @@ class SyncManager(
     private val auth: AuthStore,
     private val settings: SettingsStore,
     private val state: SyncStateStore,
+    /** AI 对话也走这条同步：整份快照，服务端只当中继 */
+    private val chats: cn.neeto.stockpot.core.ai.AiChatStore,
 ) {
 
     enum class Status { IDLE, SYNCING, OK, ERROR }
@@ -265,8 +269,53 @@ class SyncManager(
                 }
             }
         }
+        // 账本落定之后再顺带同步对话。聊天同步失败不该让「账本同步」显示失败：
+        // 用户真正关心的是账有没有对上，一段聊天没传上去不该变成红字。
+        runCatching { syncChats() }
+            .onFailure { Log.w(TAG, "对话同步失败", it) }
         true
     }
+
+    /**
+     * AI 对话同步：拉云端 → 按消息合并 → 推回去。
+     *
+     * 和账本一样用 rev 做乐观锁；区别在合并粒度——聊天的两边都可能有新消息，
+     * 所以按会话、按消息 id 取并集（见 [AiChatMerge]），不是整份覆盖。
+     */
+    private suspend fun syncChats() {
+        if (!settings.state.value.aiChatSync) return
+        if (!signedIn) return
+        var doc = api.pullChats(settings.serverUrl, auth.token)
+        var attempt = 0
+        while (true) {
+            val local = chats.load()
+            val remote = chats.decode(doc.chats)
+            // 两边的墓碑都算数：本机删的、别的设备删的，合完都不该再出现
+            val deleted = chats.loadDeleted() + doc.deleted.keys
+            val merged = AiChatMerge.merge(local, remote, deleted)
+            if (merged != local) {
+                chats.save(merged)
+                // 当前正开着的那段可能刚被别的设备补了消息：让界面重读一次
+                _chatsChanged.tryEmit(Unit)
+            }
+            val payload = ChatPush(
+                baseRev = doc.rev,
+                chats = chats.encode(merged),
+                deleted = deleted.associateWith { "" },
+            )
+            when (val result = api.pushChats(settings.serverUrl, auth.token, payload)) {
+                is ChatPushResult.Ok -> return
+                is ChatPushResult.Conflict -> {
+                    if (++attempt > 2) return
+                    doc = result.doc
+                }
+            }
+        }
+    }
+
+    /** 对话被云端补过内容了：界面收一声，决定要不要重读历史 */
+    private val _chatsChanged = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val chatsChanged: kotlinx.coroutines.flow.SharedFlow<Unit> = _chatsChanged
 
     /**
      * 云端那份和本地合起来。
@@ -405,6 +454,8 @@ class SyncManager(
     val serverUrl: String get() = settings.serverUrl
 
     private companion object {
+        const val TAG = "SyncManager"
+
         /** 打字的时候别一直推：停下来 4 秒再同步。 */
         const val PUSH_DELAY = 4_000L
 

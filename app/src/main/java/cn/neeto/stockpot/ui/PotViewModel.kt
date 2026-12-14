@@ -250,6 +250,13 @@ class PotViewModel(app: Application) : AndroidViewModel(app) {
     private var lastForegroundSync = 0L
 
     /** 回到前台对一次账。半分钟内刚同步过就不重复打网络。 */
+    init {
+        // 云端补过对话：让 AI 页重读一次存档，历史抽屉立刻能看到另一台设备聊的那几段
+        viewModelScope.launch {
+            sync.chatsChanged.collect { ai.reloadConversations() }
+        }
+    }
+
     fun syncOnForeground() {
         if (!sync.signedIn) return
         val now = System.currentTimeMillis()
@@ -440,6 +447,8 @@ class PotViewModel(app: Application) : AndroidViewModel(app) {
     fun setItemCountInAssets(on: Boolean) = settings.setItemCountInAssets(on)
 
     fun setItemCutoutMode(id: String) = settings.setItemCutoutMode(id)
+
+    fun setAiChatSync(on: Boolean) = settings.setAiChatSync(on)
 
     /* ------------------------------ 分类 ------------------------------ */
 
@@ -720,7 +729,7 @@ class PotViewModel(app: Application) : AndroidViewModel(app) {
         AiEngine(
             scope = viewModelScope,
             settingsStore = aiSettingsStore,
-            chatStore = AiChatStore(getApplication()),
+            chatStore = pot.aiChats,
             ledgerProvider = { store.data.value },
             quotesProvider = { _quotes.value },
             ratesProvider = { _rates.value },

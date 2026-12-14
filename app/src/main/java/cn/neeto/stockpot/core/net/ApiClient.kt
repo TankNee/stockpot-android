@@ -100,10 +100,32 @@ data class LedgerPush(
     val deleted: Map<String, String> = emptyMap(),
 )
 
+/** AI 对话快照：服务端只当中继，chats 是什么结构它不解析 */
+@Serializable
+data class ChatDoc(
+    val rev: Int = 0,
+    val updatedAt: String? = null,
+    val chats: List<JsonObject> = emptyList(),
+    val deleted: Map<String, String> = emptyMap(),
+)
+
+@Serializable
+data class ChatPush(
+    val baseRev: Int,
+    val chats: List<JsonObject>,
+    val deleted: Map<String, String> = emptyMap(),
+)
+
 /** 推上去成功，或者被告知"你手上的是旧的，先合一下"。 */
 sealed interface PushResult {
     data class Ok(val doc: LedgerDoc) : PushResult
     data class Conflict(val doc: LedgerDoc) : PushResult
+}
+
+/** 对话同步也有同样的「推成功 / 你落后了」两种结果 */
+sealed interface ChatPushResult {
+    data class Ok(val doc: ChatDoc) : ChatPushResult
+    data class Conflict(val doc: ChatDoc) : ChatPushResult
 }
 
 /**
@@ -284,6 +306,29 @@ class ApiClient(
             decode<LedgerDoc>(raw, response.code)
         }
     }
+
+    /* ------------------------------ AI 对话 ------------------------------ */
+
+    suspend fun pullChats(base: String, token: String): ChatDoc =
+        call(base, "/api/v1/ai/chat", null, token)
+
+    suspend fun pushChats(base: String, token: String, payload: ChatPush): ChatPushResult =
+        withContext(Dispatchers.IO) {
+            val request = Request.Builder()
+                .url(path(base, "/api/v1/ai/chat"))
+                .put(json.encodeToString(ChatPush.serializer(), payload).toRequestBody(JSON_MEDIA))
+                .header("accept", "application/json")
+                .header("authorization", "Bearer $token")
+                .build()
+            client.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                when {
+                    response.isSuccessful -> ChatPushResult.Ok(decode(raw, response.code))
+                    response.code == 409 -> ChatPushResult.Conflict(decode(raw, response.code))
+                    else -> throw failure(response.code, raw)
+                }
+            }
+        }
 
     /* ------------------------------ 版本 ------------------------------ */
 
