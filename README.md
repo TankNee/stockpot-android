@@ -2,7 +2,7 @@
 
 **一本放在手机里的私人账本 —— 本地优先、可自建同步、长在 Jetpack Compose 上的记账与资产管理 App。**
 
-[简体中文](README.md) · [English](README_EN.md)
+[简体中文](README.md) · [English](README_EN.md) · [产品主页 Landing Page](https://stockpot-home.app.workbuddy.host/?sharecode=ZHX4I3RV4A)
 
 ![Stockpot Mobile 浅色界面](docs/shots/hero.jpg)
 

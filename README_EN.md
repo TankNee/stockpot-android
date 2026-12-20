@@ -2,7 +2,7 @@
 
 **A private ledger that lives in your pocket — local-first, self-hostable sync, built with Jetpack Compose.**
 
-[简体中文](README.md) · [English](README_EN.md)
+[简体中文](README.md) · [English](README_EN.md) · [Landing Page](https://stockpot-home.app.workbuddy.host/?sharecode=ZHX4I3RV4A)
 
 ![Stockpot Mobile in light mode](docs/shots/hero.jpg)
 
