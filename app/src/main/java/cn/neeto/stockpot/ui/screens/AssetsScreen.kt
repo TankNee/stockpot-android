@@ -46,6 +46,7 @@ import cn.neeto.stockpot.core.model.Wallet
 import cn.neeto.stockpot.core.model.signedBalance
 import androidx.compose.material.icons.outlined.Add
 import cn.neeto.stockpot.ui.components.PotPillButton
+import cn.neeto.stockpot.ui.components.DrumBalance
 import cn.neeto.stockpot.ui.components.EmptyState
 import cn.neeto.stockpot.ui.components.LedgerLoading
 import cn.neeto.stockpot.ui.components.Hairline
@@ -58,7 +59,6 @@ import cn.neeto.stockpot.ui.components.Haptic
 import cn.neeto.stockpot.ui.components.rememberHaptics
 import cn.neeto.stockpot.ui.theme.LocalPotColors
 import cn.neeto.stockpot.ui.theme.MoneyStyle
-import cn.neeto.stockpot.ui.theme.PorcelainDeck
 
 /** 负债：信用卡或余额为负。 */
 private fun isLiability(wallet: Wallet): Boolean = wallet.kind == "credit" || wallet.balance < 0
@@ -203,12 +203,14 @@ private fun FundsContent(
                 PotCard(padding = PaddingValues(18.dp)) {
                     Text("净资产", style = MaterialTheme.typography.labelSmall, color = colors.ink3)
                     Spacer(Modifier.height(5.dp))
-                    Text(
-                        text = Fmt.yuan(net),
-                        // 统计大数字用衬线（Porcelain Deck 的 figure）
-                        style = PorcelainDeck.Figure.copy(fontSize = 42.sp, lineHeight = 46.sp),
+                    // 余额变化时每一位沿十面滚筒滚到新数字（3D Drum Balance，参数见 DrumBalance.kt）
+                    DrumBalance(
+                        value = net,
+                        modifier = Modifier.fillMaxWidth(),
+                        fontSize = 42.sp,
                         color = if (net < 0) colors.expense else colors.ink,
-                        maxLines = 1,
+                        symbolColor = colors.ink3,
+                        maskColor = colors.panel,
                     )
                     Spacer(Modifier.height(5.dp))
                     Text(

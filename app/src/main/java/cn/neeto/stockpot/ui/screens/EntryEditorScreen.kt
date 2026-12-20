@@ -3,6 +3,7 @@ package cn.neeto.stockpot.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -49,6 +51,12 @@ import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.Backspace
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -77,6 +85,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.PlatformTextStyle
@@ -99,6 +108,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.LinkOff
 import cn.neeto.stockpot.ui.components.CategoryGlyph
+import cn.neeto.stockpot.ui.components.categoryIcon
 import cn.neeto.stockpot.ui.components.effectiveIcon
 import cn.neeto.stockpot.ui.components.IconSegmented
 import cn.neeto.stockpot.ui.components.IconOption
@@ -114,13 +124,20 @@ import cn.neeto.stockpot.ui.components.Haptic
 import cn.neeto.stockpot.ui.components.Segmented
 import cn.neeto.stockpot.ui.components.SheetHeader
 import cn.neeto.stockpot.ui.components.PotSheet
+import cn.neeto.stockpot.ui.components.potCard
 import cn.neeto.stockpot.ui.components.PotConfirmSheet
 import cn.neeto.stockpot.ui.components.SheetActions
 import cn.neeto.stockpot.ui.components.rememberHaptics
 import cn.neeto.stockpot.ui.theme.LocalPotColors
 import cn.neeto.stockpot.ui.theme.MoneyStyle
 
-/** 记一笔 / 改一笔。同一个表单，`existing` 为空就是新建。 */
+/**
+ * 记一笔 / 改一笔。同一个表单，`existing` 为空就是新建。
+ *
+ * 版式参考 iCost：顶部关闭 + 支出/收入/转账分段；中间一排顶级分类与五列子分类面板；
+ * 底部面板放账户/时间/退款等快捷条、大金额、日期与备注、以及自带的数字键盘。
+ * 视觉按 Porcelain Deck：暖瓷底、白卡 26 圆角、墨黑选中与主按钮、发丝线分隔。
+ */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun EntryEditorScreen(
@@ -144,9 +161,9 @@ fun EntryEditorScreen(
     onBack: (() -> Unit)? = null,
 ) {
     val colors = LocalPotColors.current
+    val haptics = rememberHaptics()
 
-    // 以前弹层自己接系统返回键；改成整页之后得自己接。
-    // 从关联的那一条跳过来的，先退回到上一条，再退才是关掉。
+    // 整页打开，系统返回键自己接。从关联的那一条跳过来的，先退回到上一条，再退才是关掉。
     BackHandler {
         if (onBack != null) onBack() else onDismiss()
     }
@@ -161,6 +178,9 @@ fun EntryEditorScreen(
     var counterparty by remember(existing?.id) { mutableStateOf(existing?.counterparty ?: "") }
     var note by remember(existing?.id) { mutableStateOf(existing?.note ?: "") }
     var projectId by remember(existing?.id) { mutableStateOf(existing?.projectId ?: "") }
+    // 当前翻开的顶级分类（点它的子分类时也跟着定在这一组）
+    var openGroup by remember(existing?.id, kind) { mutableStateOf("") }
+    var showDetails by remember { mutableStateOf(false) }
     var showCategoryPicker by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
@@ -175,10 +195,8 @@ fun EntryEditorScreen(
         if (existing == null || id.isEmpty()) null else ledger.entries.firstOrNull { it.id == id }
     }
     // 退款行：已经配上的、分类写着退款的，以及老版本导入留下的「不计收支」行。
-    // 判定跟退款页共用一份，免得两边对「什么算退款」有两种说法。
     val isRefundRow = existing != null && LedgerOps.isRefundRow(existing)
-    // 手工配对对所有账目开放（以前只有「已退过一点」和退款行才看得见这张卡，
-    // 一笔从没配过的新消费根本没入口）
+    // 手工配对对所有账目开放
     val canLinkRefund = existing != null && onLinkRefund != null && onPickRefund != null &&
         existing.kind != Kind.TRANSFER
 
@@ -191,22 +209,21 @@ fun EntryEditorScreen(
     }
 
     val amount = Fmt.parseYuan(amountText) ?: 0L
-    // 已经退过的钱不可能比这单还多：放过去会让这笔的净支出变成负数，月合计跟着
-    // 往下掉。要改小就先解开退款关联。
+    // 已经退过的钱不可能比这单还多：放过去会让这笔的净支出变成负数
     val refundedFloor = existing?.refundedAmount ?: 0L
     val belowRefund = refundedFloor > 0 && amount in 1 until refundedFloor
     val canSave = amount > 0 && !belowRefund
 
-    // 标题下面写清「哪天、几点」：日期会跟着手动改，时间来自账单本身
-    val whenLabel = if (existing == null) {
-        null
-    } else {
-        Fmt.dayLabel(date) + " · " + if (time.isBlank()) "未记录时间" else time
+    val today = Fmt.today()
+    val dateLabel = when (date) {
+        today -> "今天"
+        Fmt.fromEpochMillis(Fmt.epochMillis(today) - 86_400_000L) -> "昨天"
+        else -> Fmt.shortDate(date)
     }
 
     fun submit() {
         if (!canSave) return
-        val finalCategory = category.ifEmpty { if (kind == Kind.INCOME) "其他" else "其他" }
+        val finalCategory = category.ifEmpty { "其他" }
         if (existing == null) {
             onSave(
                 EntryInput(
@@ -240,267 +257,469 @@ fun EntryEditorScreen(
         onDismiss()
     }
 
-    // 整页铺开，不再是底部弹层：点一行流水之后这一页从那一行的位置长出来（缩放由外面的
-    // ZoomReveal 做，这里只管按最终尺寸布局），关掉时原样缩回那一行里去。
+    // 自带键盘：最多 9 位整数、2 位小数，只留数字和一个小数点
+    fun pressDigit(digit: String) {
+        if (amountText == "0") {
+            amountText = digit
+            return
+        }
+        val dot = amountText.indexOf('.')
+        if (dot >= 0) {
+            if (amountText.length - dot - 1 >= 2) return
+        } else if (amountText.length >= 9) {
+            return
+        }
+        amountText += digit
+    }
+
+    fun pressDot() {
+        if (amountText.contains('.')) return
+        amountText = if (amountText.isEmpty()) "0." else "$amountText."
+    }
+
+    // 分类树随收支切换：转账能看到全部，其余只看本类或通用分类
+    val tree = remember(ledger.categories, kind) { categoryTreeFor(ledger, kind) }
+    val selectedGroup = remember(tree, category) {
+        tree.firstOrNull { (group, _) -> category == group.path || category.startsWith(group.path + "/") }?.first
+    }
+    val current = remember(tree, openGroup, selectedGroup?.path) {
+        tree.firstOrNull { openGroup.isNotEmpty() && it.first.name == openGroup }
+            ?: tree.firstOrNull { selectedGroup != null && it.first.name == selectedGroup.name }
+            ?: tree.firstOrNull()
+    }
+
+    fun selectKind(next: String) {
+        if (next == kind) return
+        kind = next
+        openGroup = ""
+        // 换到另一类时，原来选中的分类如果不在新树里就清掉，免得保存出一条错类账目
+        if (category.isNotEmpty()) {
+            val nextTree = categoryTreeFor(ledger, next)
+            val stillThere = nextTree.any { (group, children) ->
+                group.path == category || children.any { it.path == category }
+            }
+            if (!stillThere) category = ""
+        }
+    }
+
+    // 整页铺开（缩放由外面的 ZoomReveal 做，这里只管按最终尺寸布局）
     Column(
         Modifier
             .fillMaxSize()
-            .background(colors.panel)
+            .background(colors.canvas)
             .imePadding(),
     ) {
-        // 头部钉在顶上：保存按钮得一直看得见，不能跟着表单一起滚下去
-        Column(
+        // 顶栏钉在顶上：关闭在最左，分段居中，保存（或返回上一条的返回键）在两侧
+        Box(
             Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(start = 20.dp, end = 20.dp, top = 6.dp),
+                .padding(horizontal = 14.dp, vertical = 8.dp),
         ) {
-            SheetHeader(
-                title = if (existing == null) "记一笔" else "编辑账目",
-                subtitle = whenLabel,
-                onClose = onDismiss,
-                trailing = { SaveChip(enabled = canSave) { submit() } },
-                leading = if (onBack == null) {
-                    null
-                } else {
-                    {
-                        IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
-                            Icon(
-                                Icons.AutoMirrored.Outlined.ArrowBack,
-                                contentDescription = "返回上一条",
-                                tint = colors.ink3,
-                                modifier = Modifier.size(19.dp),
-                            )
-                        }
-                    }
-                },
-            )
-        }
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp),
-        ) {
-            Spacer(Modifier.height(6.dp))
-            IconSegmented(
+            Row(
+                modifier = Modifier.align(Alignment.CenterStart),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (onBack != null) {
+                    EditorRoundButton(
+                        icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                        hint = "返回上一条",
+                        onClick = onBack,
+                    )
+                }
+                EditorRoundButton(
+                    icon = Icons.Outlined.Close,
+                    hint = "关闭",
+                    onClick = onDismiss,
+                )
+            }
+            Segmented(
                 options = listOf(
-                    IconOption(Kind.EXPENSE, "支出", Icons.Outlined.ArrowUpward),
-                    IconOption(Kind.INCOME, "收入", Icons.Outlined.ArrowDownward),
-                    IconOption(Kind.TRANSFER, "转账", Icons.Outlined.SwapHoriz),
+                    Kind.EXPENSE to "支出",
+                    Kind.INCOME to "收入",
+                    Kind.TRANSFER to "转账",
                 ),
                 selected = kind,
-                onSelect = { kind = it },
-                modifier = Modifier.fillMaxWidth(),
+                onSelect = { selectKind(it) },
+                modifier = Modifier.align(Alignment.Center).width(200.dp),
             )
+            Box(Modifier.align(Alignment.CenterEnd)) {
+                SaveChip(enabled = canSave) { submit() }
+            }
+        }
 
-            Spacer(Modifier.height(18.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "¥",
-                    fontSize = 26.sp,
-                    color = if (amount > 0) colors.ink else colors.ink3,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(end = 8.dp, top = 4.dp),
-                )
-                Box(Modifier.weight(1f)) {
-                    BasicTextField(
-                        value = amountText,
-                        onValueChange = { input ->
-                            // 只留数字和一个小数点，顺手把全角符号挡掉
-                            amountText = input.filter { it.isDigit() || it == '.' }
-                        },
-                        singleLine = true,
-                        textStyle = MoneyStyle.copy(fontSize = 34.sp, color = colors.ink),
-                        cursorBrush = SolidColor(colors.brand),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        // 顶级分类横排：圆头像 + 名字，选中的那组墨黑实心
+        LazyRow(
+            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (tree.isEmpty()) {
+                item(key = "empty") {
+                    Text(
+                        text = "还没有分类，点右边搜一个或新建",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.ink3,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 18.dp),
                     )
-                    if (amountText.isEmpty()) {
-                        Text(
-                            text = "0.00",
-                            fontSize = 34.sp,
-                            color = colors.lineStrong,
-                            style = MoneyStyle.copy(fontSize = 34.sp),
+                }
+            }
+            items(count = tree.size, key = { tree[it].first.path }) { index ->
+                val group = tree[index].first
+                val children = tree[index].second
+                RootCategoryItem(
+                    def = group,
+                    active = current?.first?.path == group.path,
+                    onClick = {
+                        haptics(Haptic.Tap)
+                        if (children.isEmpty()) {
+                            category = group.path
+                            openGroup = group.name
+                        } else {
+                            openGroup = group.name
+                        }
+                    },
+                )
+            }
+            item(key = "search") {
+                Box(Modifier.padding(start = 2.dp)) {
+                    EditorRoundButton(
+                        icon = Icons.Outlined.Search,
+                        hint = "搜索或新建分类",
+                        onClick = { showCategoryPicker = true },
+                    )
+                }
+            }
+        }
+
+        // 子分类面板：白卡里五列铺开，滚动只在这张卡里
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            val group = current?.first
+            if (group == null) {
+                Box(
+                    modifier = Modifier.fillMaxSize().potCard(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "这组还没有分类",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.ink3,
+                    )
+                }
+            } else {
+                val children = current.second
+                val tiles = remember(group.path, children) {
+                    listOf(group to "整个") + children.map { it to "" }
+                }
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(5),
+                    modifier = Modifier.fillMaxSize().potCard(),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    items(tiles, key = { it.first.path + "|" + it.second }) { (def, tileNote) ->
+                        CategoryTile(
+                            def = def,
+                            note = tileNote,
+                            active = category == def.path,
+                            onClick = {
+                                category = def.path
+                                openGroup = group.name
+                            },
                         )
                     }
                 }
             }
-            Spacer(Modifier.height(4.dp))
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(colors.line),
-            )
+        }
+
+        // 底部面板：白底上圆角，快捷条 / 金额 / 日期备注 / 自带键盘
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
+                .background(colors.panel)
+                .padding(horizontal = 16.dp)
+                .padding(top = 12.dp, bottom = 10.dp),
+        ) {
+            // 快捷条：账户 / 项目 / 时间 / 对方 / 退款 / 更多
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                EditorChip(
+                    icon = Icons.Outlined.AccountBalanceWallet,
+                    label = account.ifEmpty { "选择账户" },
+                    active = account.isNotEmpty(),
+                    onClick = { showAccountPicker = true },
+                )
+                if (ledger.projects.isNotEmpty()) {
+                    EditorChip(
+                        icon = Icons.Outlined.Folder,
+                        label = ledger.projects.firstOrNull { it.id == projectId }?.name ?: "项目",
+                        active = projectId.isNotEmpty(),
+                        onClick = { showProjectPicker = true },
+                    )
+                }
+                EditorChip(
+                    icon = Icons.Outlined.Schedule,
+                    label = time.ifEmpty { "时间" },
+                    active = time.isNotEmpty(),
+                    onClick = { showTimePicker = true },
+                )
+                EditorChip(
+                    icon = Icons.Outlined.EditNote,
+                    label = counterparty.ifEmpty { "对方" },
+                    active = counterparty.isNotEmpty(),
+                    onClick = { showDetails = true },
+                )
+                if (existing != null && (canLinkRefund || linkedEntry != null || isRefundRow)) {
+                    EditorChip(
+                        icon = Icons.Outlined.SwapHoriz,
+                        label = if (linkedEntry != null) "已关联退款" else "退款关联",
+                        active = linkedEntry != null,
+                        onClick = {
+                            if (onPickRefund != null) onPickRefund.invoke(existing) else showDetails = true
+                        },
+                    )
+                }
+                EditorChip(
+                    icon = Icons.Outlined.Tune,
+                    label = "更多",
+                    active = false,
+                    onClick = { showDetails = true },
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "¥",
+                    fontSize = 24.sp,
+                    color = if (amountText.isEmpty()) colors.ink3 else colors.ink2,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(end = 6.dp),
+                )
+                Text(
+                    text = formatAmountDisplay(amountText),
+                    style = MoneyStyle.copy(fontSize = 40.sp, lineHeight = 46.sp, fontWeight = FontWeight.SemiBold),
+                    color = if (amountText.isEmpty()) colors.ink3 else colors.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (belowRefund) {
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(2.dp))
                 Text(
                     text = "这笔已经退了 ${Fmt.yuan(refundedFloor)}，金额不能比它小；先解开退款关联再改",
                     fontSize = 11.sp,
                     color = colors.danger,
                 )
             }
+            Spacer(Modifier.height(6.dp))
+            Hairline()
+            Spacer(Modifier.height(8.dp))
 
-            Spacer(Modifier.height(14.dp))
-            // 快速填金额：整十/整百，少按几下键盘
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // 日期 + 备注：点日期选日子，点备注去「补充信息」里改
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(colors.panel2)
+                        .clickable { showDatePicker = true }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Outlined.CalendarMonth,
+                        contentDescription = null,
+                        tint = colors.ink3,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = dateLabel,
+                        fontSize = 12.5.sp,
+                        color = colors.ink,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            haptics(Haptic.Tap)
+                            showDetails = true
+                        }
+                        .padding(vertical = 6.dp),
+                ) {
+                    Text(
+                        text = note.ifBlank { "点击填写备注" },
+                        fontSize = 13.5.sp,
+                        color = if (note.isBlank()) colors.ink3 else colors.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (time.isNotBlank()) {
+                    Icon(
+                        Icons.Outlined.Schedule,
+                        contentDescription = null,
+                        tint = colors.ink3,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text(time, fontSize = 12.sp, color = colors.ink3, maxLines = 1)
+                    Spacer(Modifier.width(6.dp))
+                }
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(colors.panel2)
+                        .clickable {
+                            haptics(Haptic.Tap)
+                            showDetails = true
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Outlined.Tune,
+                        contentDescription = "补充信息",
+                        tint = colors.ink2,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+            // 快速填金额：10 / 20 / 50 / 100 元，少按几下
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 listOf(1000L, 2000L, 5000L, 10000L).forEach { cents ->
-                    Chip(
-                        label = Fmt.compact(cents),
+                    QuickAmountChip(
+                        text = "¥${Fmt.compact(cents)}",
                         active = amount == cents,
                         onClick = { amountText = Fmt.editYuan(cents) },
                     )
                 }
             }
+            Spacer(Modifier.height(8.dp))
+            EditorKeypad(
+                canSave = canSave,
+                onDigit = { pressDigit(it) },
+                onDot = { pressDot() },
+                onBackspace = { amountText = amountText.dropLast(1) },
+                onClear = { amountText = "" },
+                onDone = { submit() },
+            )
+        }
+        // 底部手势条：面板下面垫一条，免得键盘贴着导航条
+        Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+    }
 
-            Spacer(Modifier.height(20.dp))
-            FieldLabel("分类")
-            Row(
+    // 补充信息：对方 / 备注 / 退款关联 / 来源 / 删除，都收进这张弹层里
+    if (showDetails) {
+        PotSheet(onDismiss = { showDetails = false }) {
+            Text("补充信息", style = MaterialTheme.typography.titleLarge, color = colors.ink)
+            Spacer(Modifier.height(10.dp))
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(colors.panel2)
-                    .clickable { showCategoryPicker = true }
-                    .padding(horizontal = 14.dp, vertical = 13.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .heightIn(max = 480.dp)
+                    .verticalScroll(rememberScrollState()),
             ) {
-                val picked = ledger.categories.firstOrNull { it.path == category }
-                if (picked != null) {
-                    CategoryGlyph(picked.effectiveIcon(), size = 17.dp, tint = colors.brand)
-                    Spacer(Modifier.width(9.dp))
-                }
-                Text(
-                    text = category.replace("/", " · ").ifEmpty { "选择分类" },
-                    color = if (category.isEmpty()) colors.ink3 else colors.ink,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f),
+                FieldLabel("对方 / 商家")
+                PlainField(
+                    value = counterparty,
+                    placeholder = "比如 瑞幸咖啡",
+                    onValueChange = { counterparty = it },
                 )
-                Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = colors.ink3, modifier = Modifier.size(18.dp))
-            }
-
-            Spacer(Modifier.height(18.dp))
-            FieldLabel("日期")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val today = Fmt.today()
-                listOf(
-                    today to "今天",
-                    Fmt.fromEpochMillis(Fmt.epochMillis(today) - 86_400_000L) to "昨天",
-                    Fmt.fromEpochMillis(Fmt.epochMillis(today) - 2 * 86_400_000L) to "前天",
-                ).forEach { (value, label) ->
-                    Chip(label = label, active = date == value, onClick = { date = value })
-                }
-                Chip(
-                    label = if (date != today) Fmt.shortDate(date) else "选择",
-                    active = false,
-                    onClick = { showDatePicker = true },
-                    dotColor = null,
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.CalendarMonth, contentDescription = null, tint = colors.ink3, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(Fmt.dayLabel(date), style = MaterialTheme.typography.labelSmall, color = colors.ink3)
-                Spacer(Modifier.weight(1f))
-                // 具体时间：点开是一个表盘，选「不记时间」可以清掉
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(colors.panel2)
-                        .clickable { showTimePicker = true }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Outlined.Schedule, contentDescription = null, tint = colors.ink3, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        if (time.isBlank()) "加时间" else time,
-                        fontSize = 12.5.sp,
-                        color = if (time.isBlank()) colors.ink3 else colors.ink,
-                        fontWeight = if (time.isBlank()) FontWeight.Normal else FontWeight.Medium,
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(18.dp))
-            FieldLabel("对方 / 商家")
-            PlainField(
-                value = counterparty,
-                placeholder = "比如 瑞幸咖啡",
-                onValueChange = { counterparty = it },
-            )
-
-            Spacer(Modifier.height(14.dp))
-            FieldLabel("账户")
-            PickerField(value = account, placeholder = "选择账户", onClick = { showAccountPicker = true })
-
-            Spacer(Modifier.height(14.dp))
-            FieldLabel("备注")
-            PlainField(
-                value = note,
-                placeholder = "写点什么",
-                onValueChange = { note = it },
-            )
-
-            if (ledger.projects.isNotEmpty()) {
-                Spacer(Modifier.height(18.dp))
-                FieldLabel("项目")
-                // 项目名长短差很多（「26年初·外伶仃岛」），chip 一排根本放不下；
-                // 跟账户一样用一行下拉，选中的那个显示全名。
-                PickerField(
-                    value = ledger.projects.firstOrNull { it.id == projectId }?.name.orEmpty(),
-                    placeholder = if (projectId.isEmpty()) "不归项目" else "选择项目",
-                    onClick = { showProjectPicker = true },
-                )
-            }
-
-            if (existing != null) {
-                // 退款配对：支出看「退回来的那笔」，退款行看「原来是哪笔消费」
-                if (canLinkRefund || linkedEntry != null || existing.refundedAmount > 0 || isRefundRow) {
-                    Spacer(Modifier.height(22.dp))
-                    RefundLinkCard(
-                        entry = existing,
-                        linked = linkedEntry,
-                        isRefundRow = isRefundRow,
-                        onOpen = { linkedEntry?.let { onOpenEntry?.invoke(it) } },
-                        onLink = { onPickRefund?.invoke(existing) },
-                        onUnlink = if (linkedEntry != null && onUnlinkRefund != null) {
-                            { onUnlinkRefund.invoke(existing.id) }
-                        } else {
-                            null
-                        },
-                        // 有退款金额却找不到那笔退款：给一条清掉的路，否则这个数字
-                        // 既改不了也删不掉，只能一直挂在这笔账上
-                        onClear = if (
-                            linkedEntry == null &&
-                            existing.refundedAmount > 0 &&
-                            onClearRefund != null
-                        ) {
-                            { confirmClearRefund = true }
-                        } else {
-                            null
-                        },
-                        linkEnabled = onLinkRefund != null,
-                    )
-                }
-                Spacer(Modifier.height(18.dp))
-                MetaCard(existing)
                 Spacer(Modifier.height(14.dp))
-                PotPillButton(
-                    text = "删除这笔",
-                    icon = Icons.Outlined.DeleteOutline,
-                    tone = PillTone.Danger,
-                    fullWidth = true,
-                    onClick = {
-                        onDelete(existing)
-                        onDismiss()
-                    },
+                FieldLabel("备注")
+                PlainField(
+                    value = note,
+                    placeholder = "写点什么",
+                    onValueChange = { note = it },
                 )
+                if (existing != null) {
+                    // 退款配对：支出看「退回来的那笔」，退款行看「原来是哪笔消费」
+                    if (canLinkRefund || linkedEntry != null || existing.refundedAmount > 0 || isRefundRow) {
+                        Spacer(Modifier.height(20.dp))
+                        RefundLinkCard(
+                            entry = existing,
+                            linked = linkedEntry,
+                            isRefundRow = isRefundRow,
+                            onOpen = {
+                                showDetails = false
+                                linkedEntry?.let { onOpenEntry?.invoke(it) }
+                            },
+                            onLink = {
+                                showDetails = false
+                                onPickRefund?.invoke(existing)
+                            },
+                            onUnlink = if (linkedEntry != null && onUnlinkRefund != null) {
+                                { onUnlinkRefund.invoke(existing.id) }
+                            } else {
+                                null
+                            },
+                            // 有退款金额却找不到那笔退款：给一条清掉的路
+                            onClear = if (
+                                linkedEntry == null &&
+                                existing.refundedAmount > 0 &&
+                                onClearRefund != null
+                            ) {
+                                {
+                                    showDetails = false
+                                    confirmClearRefund = true
+                                }
+                            } else {
+                                null
+                            },
+                            linkEnabled = onPickRefund != null,
+                        )
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    MetaCard(existing)
+                    Spacer(Modifier.height(14.dp))
+                    PotPillButton(
+                        text = "删除这笔",
+                        icon = Icons.Outlined.DeleteOutline,
+                        tone = PillTone.Danger,
+                        fullWidth = true,
+                        onClick = {
+                            showDetails = false
+                            onDelete(existing)
+                            onDismiss()
+                        },
+                    )
+                }
             }
-            Spacer(Modifier.height(8.dp))
-            }
-        // 键盘收起来以后最后一条不会被系统导航条压住
-        Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+            Spacer(Modifier.height(10.dp))
+            PrimaryButton(
+                text = "完成",
+                icon = Icons.Outlined.Check,
+                onClick = { showDetails = false },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 
     val clearTarget = existing
@@ -527,6 +746,7 @@ fun EntryEditorScreen(
             onDismiss = { showCategoryPicker = false },
             onPick = {
                 category = it
+                openGroup = ""
                 showCategoryPicker = false
             },
             onAddCategory = onAddCategory,
@@ -550,10 +770,7 @@ fun EntryEditorScreen(
             projects = ledger.projects,
             selectedId = projectId,
             onDismiss = { showProjectPicker = false },
-            onPick = { picked ->
-                projectId = picked
-                showProjectPicker = false
-            },
+            onPick = { projectId = it; showProjectPicker = false },
         )
     }
 
@@ -579,6 +796,304 @@ fun EntryEditorScreen(
         )
     }
 }
+
+/** 顶部圆钮：关闭、返回、搜索共用，白底发丝线圆片，和顶栏其他页一致。 */
+@Composable
+private fun EditorRoundButton(
+    icon: ImageVector,
+    hint: String,
+    onClick: () -> Unit,
+) {
+    val colors = LocalPotColors.current
+    val haptics = rememberHaptics()
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(colors.panel)
+            .border(0.5.dp, colors.lineStrong, CircleShape)
+            .clickable {
+                haptics(Haptic.Tap)
+                onClick()
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = hint, tint = colors.ink2, modifier = Modifier.size(18.dp))
+    }
+}
+
+/** 顶级分类：圆形图标 + 名字，正在看的那组用墨黑实心圆标出来。 */
+@Composable
+private fun RootCategoryItem(
+    def: CategoryDef,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = LocalPotColors.current
+    Column(
+        modifier = Modifier
+            .width(62.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { onClick() }
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(50.dp)
+                .clip(CircleShape)
+                .background(if (active) colors.ink else colors.panel)
+                .border(
+                    0.5.dp,
+                    if (active) Color.Transparent else colors.lineStrong,
+                    CircleShape,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            val iconKey = def.effectiveIcon()
+            if (categoryIcon(iconKey) != null) {
+                CategoryGlyph(
+                    key = iconKey,
+                    size = 22.dp,
+                    tint = if (active) colors.onBrand else colors.ink2,
+                )
+            } else {
+                // 没配图标（或名字猜不出图标）的分类退回首字，别留一个空圈
+                Text(
+                    text = def.name.take(1),
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (active) colors.onBrand else colors.ink2,
+                )
+            }
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(
+            text = def.name,
+            fontSize = 12.sp,
+            lineHeight = 15.sp,
+            fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+            color = if (active) colors.ink else colors.ink2,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** 快捷条上的一颗小胶囊：账户、项目、时间、退款…… */
+@Composable
+private fun EditorChip(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = LocalPotColors.current
+    val haptics = rememberHaptics()
+    val shape = RoundedCornerShape(50)
+    Row(
+        modifier = Modifier
+            .clip(shape)
+            .background(if (active) colors.panel else colors.panel2)
+            .then(if (active) Modifier.border(0.5.dp, colors.lineStrong, shape) else Modifier)
+            .clickable {
+                haptics(Haptic.Tap)
+                onClick()
+            }
+            .padding(horizontal = 11.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = if (active) colors.ink else colors.ink3,
+            modifier = Modifier.size(14.dp),
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = label,
+            fontSize = 12.5.sp,
+            color = if (active) colors.ink else colors.ink2,
+            fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+            maxLines = 1,
+        )
+    }
+}
+
+/** 快捷金额小胶囊（10 / 20 / 50 / 100 元）。 */
+@Composable
+private fun QuickAmountChip(
+    text: String,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = LocalPotColors.current
+    val haptics = rememberHaptics()
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (active) colors.ink else colors.panel2)
+            .clickable {
+                haptics(Haptic.Tap)
+                onClick()
+            }
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            fontSize = 11.5.sp,
+            color = if (active) colors.onBrand else colors.ink2,
+            fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+            maxLines = 1,
+        )
+    }
+}
+
+private val PadKeyHeight = 46.dp
+private val PadGap = 7.dp
+
+/** 自带数字键盘：左边 3 列（1-9、.、0、退格），右边一列清空 + 整高的「完成」。 */
+@Composable
+private fun EditorKeypad(
+    canSave: Boolean,
+    onDigit: (String) -> Unit,
+    onDot: () -> Unit,
+    onBackspace: () -> Unit,
+    onClear: () -> Unit,
+    onDone: () -> Unit,
+) {
+    val colors = LocalPotColors.current
+    val haptics = rememberHaptics()
+    val rows = listOf(
+        listOf("1", "2", "3"),
+        listOf("4", "5", "6"),
+        listOf("7", "8", "9"),
+        listOf(".", "0", "⌫"),
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth().height(PadKeyHeight * 4 + PadGap * 3),
+        horizontalArrangement = Arrangement.spacedBy(PadGap),
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(PadGap),
+        ) {
+            rows.forEach { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(PadGap),
+                ) {
+                    row.forEach { key ->
+                        PadKey(
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                haptics(Haptic.Tap)
+                                when (key) {
+                                    "." -> onDot()
+                                    "⌫" -> onBackspace()
+                                    else -> onDigit(key)
+                                }
+                            },
+                        ) {
+                            if (key == "⌫") {
+                                Icon(
+                                    Icons.Outlined.Backspace,
+                                    contentDescription = "退格",
+                                    tint = colors.ink2,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            } else {
+                                Text(
+                                    text = key,
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.ink,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Column(
+            modifier = Modifier.width(84.dp),
+            verticalArrangement = Arrangement.spacedBy(PadGap),
+        ) {
+            PadKey(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    haptics(Haptic.Tap)
+                    onClear()
+                },
+            ) {
+                Text("清空", fontSize = 13.sp, color = colors.ink2, fontWeight = FontWeight.Medium)
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(if (canSave) colors.ink else colors.panel2)
+                    .clickable(enabled = canSave) {
+                        if (canSave) haptics(Haptic.Confirm)
+                        onDone()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "完成",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (canSave) colors.onBrand else colors.ink3,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PadKey(
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val colors = LocalPotColors.current
+    Box(
+        modifier = modifier
+            .height(PadKeyHeight)
+            .clip(RoundedCornerShape(16.dp))
+            .background(colors.panel2)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
+    }
+}
+
+/** 输入中的金额（1234.5）→ 展示用的字串（1,234.5）；空串按 0.00 展示。 */
+private fun formatAmountDisplay(raw: String): String {
+    if (raw.isEmpty()) return "0.00"
+    val dot = raw.indexOf('.')
+    val intRaw = if (dot >= 0) raw.substring(0, dot) else raw
+    val frac = if (dot >= 0) raw.substring(dot + 1) else null
+    val intClean = intRaw.trimStart('0').ifEmpty { "0" }
+    val grouped = buildString {
+        intClean.forEachIndexed { index, ch ->
+            if (index > 0 && (intClean.length - index) % 3 == 0) append(',')
+            append(ch)
+        }
+    }
+    return if (frac == null) grouped else "$grouped.$frac"
+}
+
+/** 分类树按收支过滤：转账看全部，其余只看本类或通用分类。面板和搜索弹层共用。 */
+private fun categoryTreeFor(ledger: Ledger, kind: String): List<Pair<CategoryDef, List<CategoryDef>>> =
+    ledger.categoryTree()
+        .filter { (group, _) -> kind == Kind.TRANSFER || group.kind.isEmpty() || group.kind == kind }
+        .map { (group, children) ->
+            group to children.filter { child -> kind == Kind.TRANSFER || child.kind.isEmpty() || child.kind == kind }
+        }
 
 /**
  * 选日期。
@@ -625,13 +1140,13 @@ internal fun SaveChip(enabled: Boolean, onClick: () -> Unit) {
     val haptics = rememberHaptics()
     Box(
         Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (enabled) colors.brand else colors.panel2)
+            .clip(RoundedCornerShape(50))
+            .background(if (enabled) colors.ink else colors.panel2)
             .clickable(enabled = enabled) {
                 haptics(Haptic.Confirm)
                 onClick()
             }
-            .padding(horizontal = 15.dp, vertical = 7.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         Text(
             text = "保存",
@@ -1399,11 +1914,8 @@ private fun GroupHeader(group: CategoryDef, onBack: () -> Unit) {
 }
 
 /**
- * 网格里的一格：图标在上、名字在下，可选一行小字。
- * 选中用品牌色描边 + 淡底，和设置里的图标网格、方向分段是同一套选中态。
- *
- * 行高是压死的（includeFontPadding = false）：中文字体的默认行框比字大一圈，
- * 两行叠起来正好顶出格子底边，格子底下那行小字就会被裁掉半截。
+ * 网格里的一格：墨黑或瓷井色圆角图标片 + 名字（+ 一行小字）。
+ * 分类选择弹层和记一笔页的子分类面板共用，选中态是墨黑实心片。
  */
 @Composable
 private fun CategoryTile(
@@ -1413,54 +1925,67 @@ private fun CategoryTile(
     onClick: () -> Unit,
 ) {
     val colors = LocalPotColors.current
-    val shape = RoundedCornerShape(13.dp)
+    val haptics = rememberHaptics()
     val tight = PlatformTextStyle(includeFontPadding = false)
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            // 紧凑一点：图标和上下边各留一口气就行，格子多了才不会一屏只看到三行
-            .height(74.dp)
-            .clip(shape)
-            .background(if (active) colors.brandTint else colors.panel2)
-            .border(1.dp, if (active) colors.brand else Color.Transparent, shape)
-            .clickable { onClick() },
+            .clip(RoundedCornerShape(12.dp))
+            .clickable {
+                haptics(Haptic.Tap)
+                onClick()
+            }
+            .padding(vertical = 5.dp, horizontal = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (active) colors.ink else colors.panel2),
+            contentAlignment = Alignment.Center,
         ) {
-            CategoryGlyph(
-                key = def.effectiveIcon(),
-                size = 20.dp,
-                tint = if (active) colors.brandInk else colors.brand,
-            )
-            Spacer(Modifier.height(3.dp))
+            val iconKey = def.effectiveIcon()
+            if (categoryIcon(iconKey) != null) {
+                CategoryGlyph(
+                    key = iconKey,
+                    size = 19.dp,
+                    tint = if (active) colors.onBrand else colors.ink2,
+                )
+            } else {
+                Text(
+                    text = def.name.take(1),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (active) colors.onBrand else colors.ink2,
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = def.name,
+            style = TextStyle(
+                fontSize = 11.5.sp,
+                lineHeight = 14.sp,
+                platformStyle = tight,
+            ),
+            fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+            color = colors.ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (note.isNotEmpty()) {
             Text(
-                text = def.name,
+                text = note,
                 style = TextStyle(
-                    fontSize = 12.sp,
-                    lineHeight = 14.sp,
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
                     platformStyle = tight,
                 ),
-                fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
-                color = if (active) colors.brandInk else colors.ink,
+                color = if (active) colors.ink2 else colors.ink3,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (note.isNotEmpty()) {
-                Text(
-                    text = note,
-                    style = TextStyle(
-                        fontSize = 10.sp,
-                        lineHeight = 12.sp,
-                        platformStyle = tight,
-                    ),
-                    color = if (active) colors.brandInk.copy(alpha = 0.65f) else colors.ink3,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
     }
 }
