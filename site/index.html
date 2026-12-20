@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stockpot — 把每一笔，记得明明白白</title>
+<meta name="description" content="Stockpot 是一本本地优先的私人账本：不登录也能记，账本安静地躺在你自己的 SQLite 里；需要同步时，再交给自己的服务器。">
+<meta property="og:title" content="Stockpot — 把每一笔，记得明明白白">
+<meta property="og:description" content="本地优先、可自建同步、长在 Jetpack Compose 上的记账与资产管理 App。">
+<meta property="og:image" content="shots/hero.jpg">
+<meta name="theme-color" content="#F7F5F0">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<script>
+  (function () {
+    try {
+      document.documentElement.classList.add('js');
+      var qs = new URLSearchParams(location.search);
+      var t = qs.get('theme');
+      if (t !== 'dark' && t !== 'light') t = null;
+      if (!t) t = localStorage.getItem('sp-theme');
+      if (!t) t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.dataset.theme = t;
+    } catch (e) { document.documentElement.dataset.theme = 'light'; }
+  })();
+</script>
+<script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="site-header" id="top">
+  <div class="wrap header-inner">
+    <a class="brand" href="#top" aria-label="Stockpot">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 64 64" width="30" height="30">
+          <rect width="64" height="64" rx="18" fill="var(--brand-tile)"/>
+          <rect x="15" y="19" width="34" height="4.5" rx="2.25" fill="var(--brand-line)"/>
+          <rect x="15" y="29.75" width="25" height="4.5" rx="2.25" fill="var(--brand-line)" opacity="0.55"/>
+          <rect x="15" y="40.5" width="17" height="4.5" rx="2.25" fill="var(--brand-line)" opacity="0.55"/>
+          <circle cx="46" cy="42.75" r="4.25" fill="#D9714E"/>
+        </svg>
+      </span>
+      <span class="brand-name">Stockpot</span>
+    </a>
+
+    <nav class="nav" aria-label="主导航">
+      <a href="#features" data-i18n="nav.features">功能</a>
+      <a href="#design" data-i18n="nav.design">设计</a>
+      <a href="#gallery" data-i18n="nav.gallery">界面</a>
+      <a href="#download" data-i18n="nav.download">下载</a>
+    </nav>
+
+    <div class="header-actions">
+      <button class="icon-btn" id="themeToggle" type="button" aria-label="切换深浅色" data-i18n-a="a11y.theme">
+        <svg class="i-moon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
+        <svg class="i-sun" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+      </button>
+      <button class="lang-btn" id="langToggle" type="button" aria-label="Switch language">EN</button>
+      <a class="btn btn-primary btn-sm header-cta" href="#download" data-i18n="nav.cta">下载</a>
+    </div>
+  </div>
+</header>
+
+<main>
+  <!-- ============ HERO ============ -->
+  <section class="hero">
+    <div class="hero-bg" aria-hidden="true"></div>
+    <div class="wrap hero-grid">
+      <div class="hero-copy">
+        <div class="eyebrow reveal">
+          <span class="dot" aria-hidden="true"></span>
+          <span data-i18n="hero.eyebrow">Stockpot · 个人记账与资产管理</span>
+        </div>
+        <h1 class="hero-title reveal" style="--d:60ms">
+          <span data-i18n="hero.line1">把每一笔，</span><br>
+          <span data-i18n="hero.line2">记得明明白白</span><span class="tile-dot" data-i18n="hero.dot">。</span>
+        </h1>
+        <p class="hero-lead reveal" style="--d:120ms" data-i18n="hero.lead">Stockpot 是一本本地优先的私人账本：不登录也能记，账本安静地躺在你自己的 SQLite 里；需要同步时，再交给自己的服务器。</p>
+        <div class="hero-cta reveal" style="--d:180ms">
+          <a class="btn btn-primary btn-lg" href="#download">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/></svg>
+            <span data-i18n="hero.ctaPrimary">下载 Android 版</span>
+          </a>
+          <a class="btn btn-ghost btn-lg" href="#gallery" data-i18n="hero.ctaSecondary">先看看界面</a>
+        </div>
+        <div class="hero-meta reveal" style="--d:240ms">
+          <div class="meta-item">
+            <span class="meta-num">243</span>
+            <span class="meta-label" data-i18n="hero.meta1">单元测试全绿</span>
+          </div>
+          <div class="meta-item">
+            <span class="meta-num">100%</span>
+            <span class="meta-label" data-i18n="hero.meta2">本地优先</span>
+          </div>
+          <div class="meta-item">
+            <span class="meta-num">2</span>
+            <span class="meta-label" data-i18n="hero.meta3">条更新通道</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="hero-stage reveal" id="heroStage" style="--d:140ms">
+        <div class="stage-glow" aria-hidden="true"></div>
+
+        <div class="phone phone-left" style="--rot:-7deg;--depth:1.5">
+          <img data-light="shots/entries-light.jpg" data-dark="shots/entries-dark.jpg" src="shots/entries-light.jpg" alt="Stockpot entries screen" width="540" height="1200">
+        </div>
+        <div class="phone phone-right" style="--rot:7deg;--depth:1.9">
+          <img data-light="shots/editor-light.jpg" data-dark="shots/editor-dark.jpg" src="shots/editor-light.jpg" alt="Stockpot entry editor" width="540" height="1200">
+        </div>
+        <div class="phone phone-main" style="--depth:0.8">
+          <img data-light="shots/overview-light.jpg" data-dark="shots/overview-dark.jpg" src="shots/overview-light.jpg" alt="Stockpot overview screen" width="540" height="1200">
+        </div>
+
+        <div class="float-card float-a" style="--depth:2.4">
+          <span class="float-label" data-i18n="hero.floatA.label">净资产</span>
+          <span class="float-value">¥ 128,460.32</span>
+          <svg class="spark" width="112" height="26" viewBox="0 0 112 26" fill="none" aria-hidden="true">
+            <path d="M2 21C12 20 16 15 26 16.5C36 18 40 10 52 12C64 14 68 8 80 8.5C92 9 98 4 110 3" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round"/>
+            <circle cx="110" cy="3" r="3" fill="var(--accent)"/>
+          </svg>
+        </div>
+
+        <div class="float-card float-b" style="--depth:3">
+          <span class="entry-chip" aria-hidden="true">餐</span>
+          <span class="float-entry">
+            <span class="float-entry-title" data-i18n="hero.floatB.title">午餐 · 人情</span>
+            <span class="float-entry-sub">− ¥ 38.50</span>
+          </span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ MARQUEE STRIP ============ -->
+  <section class="strip" aria-hidden="true">
+    <div class="strip-track">
+      <div class="strip-group">
+        <span class="strip-item" data-i18n="strip.1">本地优先 SQLite</span><span class="strip-sep"></span>
+        <span class="strip-item" data-i18n="strip.2">自托管云同步</span><span class="strip-sep"></span>
+        <span class="strip-item" data-i18n="strip.3">3D 滚筒余额</span><span class="strip-sep"></span>
+        <span class="strip-item" data-i18n="strip.4">退款配对</span><span class="strip-sep"></span>
+        <span class="strip-item" data-i18n="strip.5">账单导入</span><span class="strip-sep"></span>
+        <span class="strip-item" data-i18n="strip.6">会翻账本的 AI</span><span class="strip-sep"></span>
+        <span class="strip-item" data-i18n="strip.7">Porcelain Deck 双色板</span><span class="strip-sep"></span>
+        <span class="strip-item" data-i18n="strip.8">自建更新通道</span><span class="strip-sep"></span>
+      </div>
+      <div class="strip-group">
+        <span class="strip-item" data-i18n="strip.1">本地优先 SQLite</span><span class="strip-sep"></span>
+        <span class="strip-item" data-i18n="strip.2">自托管云同步</span><span class="strip-sep"></span>
+        <span class="strip-item" data-i18n="strip.3">3D 滚筒余额</span><span class="strip-sep"></span>
+        <span class="strip-item" data-i18n="strip.4">退款配对</span><span class="strip-sep"></span>
+        <span class="strip-item" data-i18n="strip.5">账单导入</span><span class="strip-sep"></span>
+        <span class="strip-item" data-i18n="strip.6">会翻账本的 AI</span><span class="strip-sep"></span>
+        <span class="strip-item" data-i18n="strip.7">Porcelain Deck 双色板</span><span class="strip-sep"></span>
+        <span class="strip-item" data-i18n="strip.8">自建更新通道</span><span class="strip-sep"></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ FEATURES / BENTO ============ -->
+  <section class="section" id="features">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <span class="kicker" data-i18n="features.kicker">功能</span>
+        <h2 data-i18n="features.title">不止是记账，是把账管明白</h2>
+        <p class="section-lead" data-i18n="features.lead">从一笔 38.50 的午饭，到一张信用卡的下月待还，再到满屋子物品的每天成本——都在同一套克制、安静的界面里。</p>
+      </div>
+
+      <div class="bento">
+        <!-- A: entry editor -->
+        <article class="card bento-a reveal">
+          <div class="bento-a-copy">
+            <span class="card-tag" data-i18n="bento.a.tag">记一笔</span>
+            <h3 data-i18n="bento.a.title">一张表单，把一笔账说清楚</h3>
+            <p data-i18n="bento.a.body">支出、收入、转账共用一页：大号金额、五列分类格、快捷账户与时间，外加自带数字键盘。分类没有图标时退回名字首字，退款金额实时校验。</p>
+          </div>
+          <div class="mini-phone" aria-hidden="true">
+            <img data-light="shots/editor-light.jpg" data-dark="shots/editor-dark.jpg" src="shots/editor-light.jpg" alt="" width="540" height="1200" loading="lazy">
+          </div>
+        </article>
+
+        <!-- B: 3D drum balance demo -->
+        <article class="card bento-b reveal" style="--d:80ms">
+          <span class="card-tag" data-i18n="bento.b.tag">3D 滚筒余额</span>
+          <h3 data-i18n="bento.b.title">余额滚动落位</h3>
+          <div class="drum" aria-label="Drum balance demo">
+            <span class="drum-currency">¥</span>
+            <span class="drum-digits" id="drumDigits"></span>
+          </div>
+          <p data-i18n="bento.b.body">每位数字是一颗十面滚筒，按最短路径翻转、带级联延迟与轻微回弹。点一下，看它重新滚一遍。</p>
+          <button class="drum-btn" id="drumBtn" type="button">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>
+            <span data-i18n="bento.b.btn">再滚一次</span>
+          </button>
+        </article>
+
+        <!-- C: local-first -->
+        <article class="card bento-c reveal">
+          <span class="card-tag" data-i18n="bento.c.tag">本地优先</span>
+          <h3 data-i18n="bento.c.title">账本，先属于你的手机</h3>
+          <div class="local-diagram" aria-hidden="true">
+            <div class="diag-node">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="7" ry="3"/><path d="M5 5v7c0 1.7 3.1 3 7 3s7-1.3 7-3V5"/><path d="M5 12v7c0 1.7 3.1 3 7 3s7-1.3 7-3v-7"/></svg>
+              <span data-i18n="bento.c.db">本机 SQLite</span>
+            </div>
+            <div class="diag-link">
+              <span class="diag-dots"></span>
+              <small data-i18n="bento.c.link">可选同步</small>
+            </div>
+            <div class="diag-node">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>
+              <span data-i18n="bento.c.server">你的服务器</span>
+            </div>
+          </div>
+          <p data-i18n="bento.c.body">所有账目先落在应用私有的 SQLite 里；不登录也能记账、搜索、导入与统计。想同步时，再连上自己（或默认）的服务器。</p>
+          <div class="tag-row">
+            <span class="tag" data-i18n="bento.c.t1">离线可用</span>
+            <span class="tag" data-i18n="bento.c.t2">ledger.json 导出</span>
+            <span class="tag" data-i18n="bento.c.t3">与桌面端互通</span>
+          </div>
+        </article>
+
+        <!-- D: AI -->
+        <article class="card bento-d reveal" style="--d:80ms">
+          <span class="card-tag" data-i18n="bento.d.tag">AI 助手</span>
+          <h3 data-i18n="bento.d.title">会翻账本的对话</h3>
+          <div class="chat" aria-hidden="true">
+            <div class="chat-bubble user" data-i18n="bento.d.q">这个月外卖花了多少？</div>
+            <div class="chat-bubble ai"><span data-i18n="bento.d.a">¥ 486.00，比上月少 23%。</span><span class="chat-dot"></span></div>
+          </div>
+          <p data-i18n="bento.d.body">接任意 OpenAI 兼容接口，工具调用直接翻账本、算净资产、看持仓；密钥只存本机。</p>
+        </article>
+
+        <!-- E: Porcelain Deck -->
+        <article class="card bento-e reveal" style="--d:160ms">
+          <span class="card-tag">Porcelain Deck</span>
+          <h3 data-i18n="bento.e.title">安静的瓷面设计</h3>
+          <div class="swatches" aria-hidden="true">
+            <span class="swatch" style="background:var(--canvas)" title="canvas"></span>
+            <span class="swatch" style="background:var(--surface)" title="surface"></span>
+            <span class="swatch" style="background:var(--well)" title="well"></span>
+            <span class="swatch" style="background:var(--ink)" title="ink"></span>
+            <span class="swatch" style="background:var(--accent)" title="accent"></span>
+            <span class="swatch" style="background:var(--butter)" title="chip butter"></span>
+            <span class="swatch" style="background:var(--sage)" title="chip sage"></span>
+            <span class="swatch" style="background:var(--mist)" title="chip mist"></span>
+          </div>
+          <p data-i18n="bento.e.body">暖瓷画布、发丝线瓷卡、墨黑胶囊，和唯一一点陶土色焦点。深浅两套色板，由同一套 Token 驱动。</p>
+        </article>
+      </div>
+
+      <div class="more reveal">
+        <span class="more-title" data-i18n="more.title">还有这些</span>
+        <div class="pill-list">
+          <span class="tag" data-i18n="pill.1">流水筛选与搜索</span>
+          <span class="tag" data-i18n="pill.2">日历视图</span>
+          <span class="tag" data-i18n="pill.3">账户分组</span>
+          <span class="tag" data-i18n="pill.4">信用卡待还</span>
+          <span class="tag" data-i18n="pill.5">物品栏</span>
+          <span class="tag" data-i18n="pill.6">项目收支</span>
+          <span class="tag" data-i18n="pill.7">股票与基金</span>
+          <span class="tag" data-i18n="pill.8">汇率行情</span>
+          <span class="tag" data-i18n="pill.9">桌面小组件</span>
+          <span class="tag" data-i18n="pill.10">JSON 导入导出</span>
+          <span class="tag" data-i18n="pill.11">双通道自更新</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ DESIGN ============ -->
+  <section class="section" id="design">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <span class="kicker" data-i18n="design.kicker">设计</span>
+        <h2 data-i18n="design.title">两套色板，一种安静</h2>
+        <p class="section-lead" data-i18n="design.lead">Porcelain Deck 来自一张暖瓷桌面的想象：白色发丝线瓷卡浮在画布上，墨黑只负责文字和主按钮，陶土色只标记焦点。深色不是反相，而是夜里同一张桌子。</p>
+      </div>
+
+      <div class="split reveal">
+        <div class="split-half split-light">
+          <span class="split-label"><span class="split-dot" style="background:#F7F5F0"></span><span data-i18n="design.light">浅色 · Light</span></span>
+          <img src="shots/overview-light.jpg" alt="Light overview" width="540" height="1200" loading="lazy">
+          <div class="split-swatches" aria-hidden="true">
+            <span style="background:#F7F5F0"></span><span style="background:#FFFFFF"></span><span style="background:#EFEDE8"></span><span style="background:#111111"></span><span style="background:#D9714E"></span>
+          </div>
+        </div>
+        <div class="split-half split-dark">
+          <span class="split-label"><span class="split-dot" style="background:#161513;border-color:#5a564f"></span><span data-i18n="design.dark">深色 · Dark</span></span>
+          <img src="shots/overview-dark.jpg" alt="Dark overview" width="540" height="1200" loading="lazy">
+          <div class="split-swatches" aria-hidden="true">
+            <span style="background:#161513"></span><span style="background:#211F1C"></span><span style="background:#2E2C29"></span><span style="background:#F4F2ED"></span><span style="background:#D9714E"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="design-notes">
+        <div class="note reveal">
+          <h4 data-i18n="design.token.title">语义色 Token</h4>
+          <p data-i18n="design.token.body">canvas / surface / well / ink / accent 与三组粉彩 chip，一色一职；换个主题只换取值，界面里不再散落魔法值。</p>
+        </div>
+        <div class="note reveal" style="--d:80ms">
+          <h4 data-i18n="design.type.title">无衬线排版，Barlow 数字</h4>
+          <p data-i18n="design.type.body">标题正文统一系统无衬线，层级只靠字号与字重；所有金额走 Barlow 窄体，等宽对齐不跳动。</p>
+          <div class="figure-sample">¥ 128,460.32</div>
+        </div>
+        <div class="note reveal" style="--d:160ms">
+          <h4 data-i18n="design.pill.title">两种胶囊，一颗焦点</h4>
+          <p data-i18n="design.pill.body">主按钮是 52dp 墨黑实心胶囊，次按钮是白底描边胶囊；一颗陶土色圆点，是全屏唯一的暖色。</p>
+          <div class="pill-demo" aria-hidden="true">
+            <span class="demo-pill solid" data-i18n="design.pill.solid">记一笔</span>
+            <span class="demo-pill ghost" data-i18n="design.pill.ghost">取消</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ GALLERY ============ -->
+  <section class="section" id="gallery">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <span class="kicker" data-i18n="gallery.kicker">界面</span>
+        <h2 data-i18n="gallery.title">把克制，做进每一页</h2>
+        <p class="section-lead" data-i18n="gallery.lead">浅色像一张摊开的暖瓷桌面，深色是夜里的一盏台灯。右上角切换深浅色，点开任意一张看大图。</p>
+      </div>
+
+      <div class="gallery">
+        <figure class="shot reveal" tabindex="0" role="button">
+          <div class="shot-frame"><img data-light="shots/overview-light.jpg" data-dark="shots/overview-dark.jpg" src="shots/overview-light.jpg" alt="Overview" loading="lazy" width="540" height="1200"></div>
+          <figcaption><b data-i18n="shot.overview.t">总览</b><span data-i18n="shot.overview.s">本月支出、每日柱图、分类环形与日历</span></figcaption>
+        </figure>
+        <figure class="shot reveal" style="--d:60ms" tabindex="0" role="button">
+          <div class="shot-frame"><img data-light="shots/entries-light.jpg" data-dark="shots/entries-dark.jpg" src="shots/entries-light.jpg" alt="Entries" loading="lazy" width="540" height="1200"></div>
+          <figcaption><b data-i18n="shot.entries.t">流水</b><span data-i18n="shot.entries.s">按日分组的账目卡片，无方框图标</span></figcaption>
+        </figure>
+        <figure class="shot reveal" style="--d:120ms" tabindex="0" role="button">
+          <div class="shot-frame"><img data-light="shots/editor-light.jpg" data-dark="shots/editor-dark.jpg" src="shots/editor-light.jpg" alt="Entry editor" loading="lazy" width="540" height="1200"></div>
+          <figcaption><b data-i18n="shot.editor.t">记一笔</b><span data-i18n="shot.editor.s">大号金额、分类格与自带键盘</span></figcaption>
+        </figure>
+        <figure class="shot reveal" tabindex="0" role="button">
+          <div class="shot-frame"><img data-light="shots/assets-light.jpg" data-dark="shots/assets-dark.jpg" src="shots/assets-light.jpg" alt="Assets" loading="lazy" width="540" height="1200"></div>
+          <figcaption><b data-i18n="shot.assets.t">资产</b><span data-i18n="shot.assets.s">3D 滚筒净资产与资产构成色带</span></figcaption>
+        </figure>
+        <figure class="shot reveal" style="--d:60ms" tabindex="0" role="button">
+          <div class="shot-frame"><img data-light="shots/appearance-light.jpg" data-dark="shots/appearance-dark.jpg" src="shots/appearance-light.jpg" alt="Appearance" loading="lazy" width="540" height="1200"></div>
+          <figcaption><b data-i18n="shot.appearance.t">外观与色板</b><span data-i18n="shot.appearance.s">色板、字样与记账约定实时预览</span></figcaption>
+        </figure>
+        <figure class="shot reveal" style="--d:120ms" tabindex="0" role="button">
+          <div class="shot-frame"><img data-light="shots/items-light.jpg" data-dark="shots/items-dark.jpg" src="shots/items-light.jpg" alt="Items" loading="lazy" width="540" height="1200"></div>
+          <figcaption><b data-i18n="shot.items.t">物品栏</b><span data-i18n="shot.items.s">拍照登记物品，看每天摊下来多少钱</span></figcaption>
+        </figure>
+        <figure class="shot light-only reveal" tabindex="0" role="button">
+          <div class="shot-frame"><img src="shots/accounts-light.jpg" alt="Accounts" loading="lazy" width="540" height="1200"></div>
+          <figcaption><b data-i18n="shot.accounts.t">账户</b><span data-i18n="shot.accounts.s">按类型分组，信用卡显示下月待还</span></figcaption>
+        </figure>
+        <figure class="shot light-only reveal" style="--d:60ms" tabindex="0" role="button">
+          <div class="shot-frame"><img src="shots/settings-light.jpg" alt="Settings" loading="lazy" width="540" height="1200"></div>
+          <figcaption><b data-i18n="shot.settings.t">设置</b><span data-i18n="shot.settings.s">外观、同步、更新通道与 AI 配置</span></figcaption>
+        </figure>
+        <figure class="shot light-only reveal" style="--d:120ms" tabindex="0" role="button">
+          <div class="shot-frame"><img src="shots/overview-calendar-light.jpg" alt="Calendar" loading="lazy" width="540" height="1200"></div>
+          <figcaption><b data-i18n="shot.calendar.t">日历</b><span data-i18n="shot.calendar.s">格子按当日花销着色，点开看当天流水</span></figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ DOWNLOAD ============ -->
+  <section class="section" id="download">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <span class="kicker" data-i18n="download.kicker">下载</span>
+        <h2 data-i18n="download.title">把它放进你的口袋</h2>
+        <p class="section-lead" data-i18n="download.lead">APK 直接下发，不走应用商店。正式版求稳，尝鲜版先看到新界面。</p>
+      </div>
+
+      <div class="dl-grid">
+        <article class="dl-card reveal">
+          <div class="dl-top">
+            <span class="dl-badge"><span class="badge-dot" style="background:var(--sage-ink)"></span><span data-i18n="download.stable.tag">正式版</span></span>
+            <span class="dl-channel">Stable</span>
+          </div>
+          <div class="dl-version" id="verStable">0.19.47</div>
+          <div class="dl-meta" id="metaStable">versionCode 91 · 2.5 MB · Android 8.0+</div>
+          <p class="dl-desc" data-i18n="download.stable.desc">稳定优先，适合每天记账。</p>
+          <div class="dl-actions">
+            <a class="btn btn-primary btn-lg" id="dlStable" href="https://github.com/TankNee/stockpot-android/releases" target="_blank" rel="noopener">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/></svg>
+              <span data-i18n="download.stable.btn">下载正式版</span>
+            </a>
+          </div>
+        </article>
+
+        <article class="dl-card beta reveal" style="--d:90ms">
+          <div class="dl-top">
+            <span class="dl-badge"><span class="badge-dot" style="background:var(--accent)"></span><span data-i18n="download.beta.tag">尝鲜版</span></span>
+            <span class="dl-channel">Beta</span>
+          </div>
+          <div class="dl-version" id="verBeta">0.19.51</div>
+          <div class="dl-meta" id="metaBeta">versionCode 95 · 2.5 MB · Android 8.0+</div>
+          <p class="dl-desc" data-i18n="download.beta.desc">新界面与新功能先到这里，更新更勤。</p>
+          <div class="dl-actions">
+            <a class="btn btn-ghost btn-lg" id="dlBeta" href="https://github.com/TankNee/stockpot-android/releases" target="_blank" rel="noopener">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/></svg>
+              <span data-i18n="download.beta.btn">下载尝鲜版</span>
+            </a>
+          </div>
+        </article>
+      </div>
+
+      <div class="dl-links reveal">
+        <span class="dl-live"><span class="live-dot" aria-hidden="true"></span><span data-i18n="download.meta.updated">版本信息实时取自更新接口</span></span>
+        <div class="dl-link-group">
+          <a href="https://github.com/TankNee/stockpot-android" target="_blank" rel="noopener" data-i18n="download.links.repo">GitHub 仓库</a>
+          <a href="https://github.com/TankNee/stockpot-android/releases" target="_blank" rel="noopener" data-i18n="download.links.releases">全部版本</a>
+          <a href="https://github.com/TankNee/stockpot-android/blob/master/DESIGN.md" target="_blank" rel="noopener" data-i18n="download.links.design">设计规范</a>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap footer-inner">
+    <div class="footer-brand">
+      <a class="brand" href="#top" aria-label="Stockpot">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 64 64" width="26" height="26">
+            <rect width="64" height="64" rx="18" fill="var(--brand-tile)"/>
+            <rect x="15" y="19" width="34" height="4.5" rx="2.25" fill="var(--brand-line)"/>
+            <rect x="15" y="29.75" width="25" height="4.5" rx="2.25" fill="var(--brand-line)" opacity="0.55"/>
+            <rect x="15" y="40.5" width="17" height="4.5" rx="2.25" fill="var(--brand-line)" opacity="0.55"/>
+            <circle cx="46" cy="42.75" r="4.25" fill="#D9714E"/>
+          </svg>
+        </span>
+        <span class="brand-name">Stockpot</span>
+      </a>
+      <p data-i18n="footer.tagline">把每一笔，记得明明白白。</p>
+    </div>
+    <div class="footer-meta">
+      <span data-i18n="footer.made">Jetpack Compose · Porcelain Deck · 本地优先</span>
+      <span class="footer-sep" aria-hidden="true">·</span>
+      <span>© 2026 Stockpot</span>
+      <a class="footer-top" href="#top" data-i18n="footer.top">回到顶部 ↑</a>
+    </div>
+  </div>
+</footer>
+
+<!-- Lightbox -->
+<div class="lightbox" id="lightbox" hidden>
+  <button class="lb-close" id="lbClose" type="button" aria-label="关闭">×</button>
+  <figure>
+    <img id="lbImg" src="" alt="">
+    <figcaption id="lbCap"></figcaption>
+  </figure>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
