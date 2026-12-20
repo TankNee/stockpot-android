@@ -2,7 +2,6 @@ package cn.neeto.stockpot.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,42 +20,36 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BrightnessAuto
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.neeto.stockpot.ui.PotViewModel
-import cn.neeto.stockpot.ui.components.Haptic
 import cn.neeto.stockpot.ui.components.IconOption
 import cn.neeto.stockpot.ui.components.IconSegmented
 import cn.neeto.stockpot.ui.components.PotCard
 import cn.neeto.stockpot.ui.components.SectionTitle
 import cn.neeto.stockpot.ui.components.overlayBottomPadding
-import cn.neeto.stockpot.ui.components.rememberHaptics
 import cn.neeto.stockpot.ui.theme.LocalPotColors
-import cn.neeto.stockpot.ui.theme.PotPalette
-import cn.neeto.stockpot.ui.theme.previewColors
+import cn.neeto.stockpot.ui.theme.PorcelainDeck
+import java.util.Locale
 
 /**
- * 主题页。
+ * 外观页（原「主题」页）。
  *
- * 五套纸都来自同一批预设：一张流体大理石图 + 底下三块色。这里照原样摆回来——
- * 每套给一张「换过去之后长什么样」的缩略图（用那套纸的颜色现画，不截屏），
- * 底下三块预设色带名字和色值，选之前就能看清它到底是什么味道。
- *
- * 深浅是叠在配色之上的另一档，所以放在最上面单独一排。
+ * 全应用统一到 Porcelain Deck 这一套设计语言（见根目录 DESIGN.md），
+ * 不再有五套纸可挑；这里留深浅三档，再把当前模式下的 Token 色板和字样摆出来，
+ * 让人一眼看清界面用的是哪几个颜色、哪两级字体。
  */
 @Composable
 fun ThemeScreen(
@@ -70,24 +63,24 @@ fun ThemeScreen(
         "light" -> false
         else -> isSystemInDarkTheme()
     }
-    val current = PotPalette.of(prefs.palette)
+    val tokens = PorcelainDeck.palette(dark)
 
     Column(Modifier.fillMaxSize()) {
-        EditorBar(title = "主题", onBack = onBack, onConfirm = null)
+        EditorBar(title = "外观", onBack = onBack, onConfirm = null)
 
         LazyColumn(
             contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
+                start = PorcelainDeck.Space.screenMargin,
+                end = PorcelainDeck.Space.screenMargin,
                 top = 6.dp,
                 bottom = overlayBottomPadding(),
             ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(PorcelainDeck.Space.cardGap),
         ) {
             item {
                 PotCard {
                     SectionTitle("深浅")
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
                     IconSegmented(
                         options = listOf(
                             IconOption("system", "跟随系统", Icons.Outlined.BrightnessAuto),
@@ -98,84 +91,99 @@ fun ThemeScreen(
                         onSelect = vm::setTheme,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
                     Text(
-                        "换配色只改纸面；深浅是另一档，两样可以叠着来。下面每张图都按当前的深浅画。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.ink3,
-                        lineHeight = 17.sp,
+                        "Porcelain Deck 只有一套纸：暖瓷画布上摞白色发丝线卡片，衬线提问、无衬线解释。深浅只换这套 Token 的明暗两份。",
+                        style = PorcelainDeck.Meta.copy(fontSize = 13.sp),
+                        color = colors.ink2,
                     )
                 }
-            }
-
-            item {
-                Row(
-                    modifier = Modifier.padding(start = 4.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "配色",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = colors.ink,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        "${PotPalette.entries.size} 套",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.ink3,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        current.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.brandInk,
-                    )
-                }
-            }
-
-            items(PotPalette.entries.size) { index ->
-                val palette = PotPalette.entries[index]
-                PaletteCard(
-                    palette = palette,
-                    dark = dark,
-                    selected = palette == current,
-                    onPick = { vm.setPalette(palette.id) },
-                )
             }
 
             item {
                 PotCard {
+                    SectionTitle("色板 · ${if (dark) "深色" else "浅色"}")
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Swatch("瓷白", tokens.canvas, colors, Modifier.weight(1f))
+                        Swatch("卡片", tokens.surface, colors, Modifier.weight(1f))
+                        Swatch("墨黑", tokens.ink, colors, Modifier.weight(1f))
+                        Swatch("陶土", tokens.accent, colors, Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Swatch("气泡", tokens.bubble, colors, Modifier.weight(1f))
+                        Swatch("瓷井", tokens.well, colors, Modifier.weight(1f))
+                        Swatch("发丝线", tokens.hairline, colors, Modifier.weight(1f))
+                        Swatch("次级字", tokens.secondary, colors, Modifier.weight(1f))
+                    }
+                }
+            }
+
+            item {
+                PotCard {
+                    SectionTitle("字样")
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "这个月花得怎么样",
+                        style = PorcelainDeck.Question,
+                        color = colors.ink,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "这个月和上个月比，餐饮多花了 ¥312，主要是周末那几顿。",
+                        style = PorcelainDeck.Rationale,
+                        color = colors.ink2,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        "¥ 4,286.50",
+                        style = PorcelainDeck.Figure.copy(fontSize = 34.sp, lineHeight = 38.sp),
+                        color = colors.ink,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "衬线说结论，无衬线补解释；数字在行内用等宽，大数字才用衬线。",
+                        style = PorcelainDeck.Meta.copy(fontSize = 13.sp),
+                        color = colors.ink2,
+                    )
+                }
+            }
+
+            item {
+                PotCard {
+                    SectionTitle("记账约定")
+                    Spacer(Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             Modifier
                                 .size(26.dp)
-                                .clip(CircleShape)
-                                .background(colors.brandTint),
+                                .clip(RoundedCornerShape(PorcelainDeck.Radius.chip))
+                                .background(colors.chipButter),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text("支", fontSize = 11.sp, color = colors.expense)
+                            Text("支", fontSize = 12.sp, color = colors.expense, fontWeight = FontWeight.Medium)
                         }
-                        Spacer(Modifier.width(6.dp))
-                        Text("支出用红", style = MaterialTheme.typography.labelSmall, color = colors.ink3)
-                        Spacer(Modifier.width(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("支出用红", style = PorcelainDeck.Meta.copy(fontSize = 13.sp), color = colors.ink2)
+                        Spacer(Modifier.width(18.dp))
                         Box(
                             Modifier
                                 .size(26.dp)
-                                .clip(CircleShape)
-                                .background(colors.income.copy(alpha = 0.14f)),
+                                .clip(RoundedCornerShape(PorcelainDeck.Radius.chip))
+                                .background(colors.chipSage),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text("收", fontSize = 11.sp, color = colors.income)
+                            Text("收", fontSize = 12.sp, color = colors.income, fontWeight = FontWeight.Medium)
                         }
-                        Spacer(Modifier.width(6.dp))
-                        Text("收入用绿", style = MaterialTheme.typography.labelSmall, color = colors.ink3)
+                        Spacer(Modifier.width(8.dp))
+                        Text("收入用绿", style = PorcelainDeck.Meta.copy(fontSize = 13.sp), color = colors.ink2)
                     }
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        "五套纸都守这个约：红是花的、绿是进的，只把音量调成跟纸面合得来的一档。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.ink3,
-                        lineHeight = 17.sp,
+                        "支出红、收入绿仍然保留，只是音量压到陶土与鼠尾草那一档；其余界面只有墨黑、白与暖灰。",
+                        style = PorcelainDeck.Meta.copy(fontSize = 13.sp),
+                        color = colors.ink2,
                     )
                 }
             }
@@ -183,203 +191,24 @@ fun ThemeScreen(
     }
 }
 
-/**
- * 一套纸的选择卡。
- *
- * 上半截是缩略图：拿那套纸的 canvas / panel / brand 现画一条「余额 + 一笔账」，
- * 换过去之后长什么样，这里就是什么样。
- */
 @Composable
-private fun PaletteCard(
-    palette: PotPalette,
-    dark: Boolean,
-    selected: Boolean,
-    onPick: () -> Unit,
-) {
-    val colors = LocalPotColors.current
-    val haptics = rememberHaptics()
-    val preview = previewColors(palette, dark)
-    val shape = RoundedCornerShape(16.dp)
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(colors.panel)
-            .then(
-                if (selected) Modifier.border(1.5.dp, colors.brand.copy(alpha = 0.55f), shape)
-                else Modifier,
-            )
-            .clickable {
-                if (!selected) haptics(Haptic.Tap)
-                onPick()
-            },
-    ) {
-        // 缩略图：纸面从左上往右下淡一点，像那张图的光
+private fun Swatch(name: String, color: Color, colors: cn.neeto.stockpot.ui.theme.PotColors, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(12.dp)
+    Column(modifier) {
         Box(
-            modifier = Modifier
+            Modifier
                 .fillMaxWidth()
-                .height(104.dp)
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            preview.canvas,
-                            preview.panel2,
-                            preview.brandTint,
-                        ),
-                    ),
-                )
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-        ) {
-            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
-                Box(
-                    Modifier
-                        .width(78.dp)
-                        .height(13.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(preview.ink.copy(alpha = 0.82f)),
-                )
-                Spacer(Modifier.height(5.dp))
-                Box(
-                    Modifier
-                        .width(46.dp)
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(preview.ink3.copy(alpha = 0.55f)),
-                )
-                Spacer(Modifier.height(11.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(preview.panel)
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        Modifier
-                            .size(20.dp)
-                            .clip(CircleShape)
-                            .background(preview.brandTint),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(
-                            Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(preview.brand),
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Column(Modifier.weight(1f)) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth(0.62f)
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(preview.ink.copy(alpha = 0.72f)),
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Box(
-                            Modifier
-                                .fillMaxWidth(0.38f)
-                                .height(5.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(preview.ink3.copy(alpha = 0.5f)),
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Box(
-                        Modifier
-                            .width(34.dp)
-                            .height(9.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(preview.brand),
-                    )
-                }
-            }
-
-            if (selected) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(colors.brand),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Outlined.Check,
-                        contentDescription = null,
-                        tint = colors.onBrand,
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
-            }
-        }
-
-        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    palette.label,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.ink,
-                )
-                Spacer(Modifier.width(8.dp))
-                if (selected) {
-                    Text(
-                        "正在用",
-                        fontSize = 10.sp,
-                        color = colors.brandInk,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(colors.brandTint)
-                            .padding(horizontal = 5.dp, vertical = 1.dp),
-                    )
-                }
-            }
-            Spacer(Modifier.height(2.dp))
-            Text(
-                palette.hint,
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.ink3,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                lineHeight = 16.sp,
-            )
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                palette.swatches.forEach { swatch ->
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            Modifier
-                                .size(18.dp)
-                                .clip(CircleShape)
-                                .background(swatch.color)
-                                .border(1.dp, colors.line, CircleShape),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Column {
-                            Text(
-                                swatch.name,
-                                fontSize = 10.sp,
-                                color = colors.ink2,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                swatch.hex,
-                                fontSize = 9.sp,
-                                color = colors.ink3,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-            }
-        }
+                .height(44.dp)
+                .clip(shape)
+                .background(color)
+                .border(PorcelainDeck.Size.hairline, colors.lineStrong, shape),
+        )
+        Spacer(Modifier.height(5.dp))
+        Text(name, style = PorcelainDeck.Tag, color = colors.ink)
+        Text(
+            String.format(Locale.ROOT, "#%06X", color.toArgb() and 0xFFFFFF),
+            fontSize = 10.sp,
+            color = colors.ink3,
+        )
     }
 }

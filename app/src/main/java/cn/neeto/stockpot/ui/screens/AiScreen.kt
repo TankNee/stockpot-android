@@ -126,6 +126,7 @@ import cn.neeto.stockpot.ui.components.ai.AiToolCard
 import cn.neeto.stockpot.ui.components.ai.AiTypingDots
 import cn.neeto.stockpot.ui.components.ai.formatElapsed
 import cn.neeto.stockpot.ui.theme.LocalPotColors
+import cn.neeto.stockpot.ui.theme.PorcelainDeck
 import cn.neeto.stockpot.ui.theme.PotCardShape
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -456,16 +457,16 @@ private fun AiUserBubble(message: ChatMessage, onOpenImage: (AiAttachment) -> Un
             }
         }
         if (message.answer.isNotBlank()) {
+            // 用户的话是实黑气泡、白字（Porcelain Deck 里黑就是「我说的 / 要做的」）
             Text(
                 text = message.answer,
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.ink,
-                lineHeight = 21.sp,
+                style = PorcelainDeck.Bubble.copy(fontSize = 15.5.sp, lineHeight = 22.sp),
+                color = colors.onBrand,
                 modifier = Modifier
                     .widthIn(max = 300.dp)
-                    .clip(RoundedCornerShape(18.dp, 18.dp, 5.dp, 18.dp))
-                    .background(colors.brandTint)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .clip(RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp))
+                    .background(colors.ink)
+                    .padding(horizontal = 16.dp, vertical = 11.dp),
             )
         }
     }
@@ -576,11 +577,20 @@ private fun AiAssistantTurn(
 
         if (finalText.isNotBlank()) {
             if (process.isNotEmpty()) Spacer(Modifier.height(12.dp))
-            MarkdownText(
-                text = if (running && lastTextIndex == blocks.lastIndex) finalText + "▍" else finalText,
-                large = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            // 助手的气泡：软灰 #ECEAE5、22 圆角、无描边无尾巴，16.5sp 无衬线
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .clip(RoundedCornerShape(PorcelainDeck.Radius.bubble))
+                    .background(colors.bubble)
+                    .padding(horizontal = PorcelainDeck.Space.bubbleH, vertical = PorcelainDeck.Space.bubbleV),
+            ) {
+                MarkdownText(
+                    text = if (running && lastTextIndex == blocks.lastIndex) finalText + "▍" else finalText,
+                    large = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
 
         // 用量：入/出 token、缓存命中、生成速度。看不懂的人也不该被它打扰，所以很小很淡
@@ -663,21 +673,24 @@ private fun BlockError(text: String, tint: androidx.compose.ui.graphics.Color) {
     }
 }
 
+/** 助手头像：白圆 + 发丝线环，中间一颗陶土点（全屏唯一的暖色标记） */
 @Composable
 private fun AiAvatar() {
     val colors = LocalPotColors.current
+    val ring = CircleShape
     Box(
         Modifier
-            .size(26.dp)
-            .clip(CircleShape)
-            .background(colors.brand),
+            .size(28.dp)
+            .clip(ring)
+            .background(colors.panel)
+            .border(PorcelainDeck.Size.hairline, colors.lineStrong, ring),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            Icons.Outlined.AutoAwesome,
-            contentDescription = null,
-            tint = colors.onBrand,
-            modifier = Modifier.size(14.dp),
+        Box(
+            Modifier
+                .size(9.dp)
+                .clip(CircleShape)
+                .background(colors.accent),
         )
     }
 }
@@ -1029,7 +1042,7 @@ private fun AiComposer(
                 .heightIn(min = ComposerHeight)
                 .clip(ComposerShape)
                 .background(colors.panel)
-                .border(1.dp, colors.line, ComposerShape)
+                .border(PorcelainDeck.Size.hairline, colors.lineStrong, ComposerShape)
                 .padding(horizontal = 4.dp, vertical = 4.dp),
             // 换行变高时按钮贴着底，不跟着往上飘
             verticalAlignment = Alignment.Bottom,
@@ -1132,7 +1145,7 @@ private fun SendButton(
     val background by animateColorAsState(
         targetValue = when {
             busy -> colors.ink
-            armed -> colors.brand
+            armed -> colors.ink
             else -> colors.panel2
         },
         animationSpec = tween(180),

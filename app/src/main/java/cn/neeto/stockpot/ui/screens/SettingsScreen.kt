@@ -210,12 +210,10 @@ fun SettingsScreen(
                 }
                 Spacer(Modifier.height(12.dp))
                 Hairline()
-                // 五套纸各带一张缩略图和三个预设色，塞在这一屏里会挤成一团，
-                // 所以只留一行入口，选的时候去「主题」页看实物
+                // 进入外观页看当前 Token 色板、字样和深浅
                 SettingsRow(
-                    title = "主题",
-                    subtitle = "${PotPalette.of(prefs.palette).label} · ${darkLabel(prefs.theme)} · " +
-                        "${PotPalette.entries.size} 套配色",
+                    title = "外观与色板",
+                    subtitle = "Porcelain Deck · ${darkLabel(prefs.theme)}",
                     icon = Icons.Outlined.Palette,
                     onClick = onOpenTheme,
                 )

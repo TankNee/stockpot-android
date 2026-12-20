@@ -98,7 +98,8 @@ fun EntryRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = title,
-                    style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                    // 行标题：衬线负责「这一笔是什么」
+                    style = cn.neeto.stockpot.ui.theme.PorcelainDeck.RowTitle,
                     color = colors.ink,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -118,8 +119,8 @@ fun EntryRow(
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = subtitle,
-                    style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                    color = colors.ink3,
+                    style = cn.neeto.stockpot.ui.theme.PorcelainDeck.Meta.copy(fontSize = 13.sp, lineHeight = 17.sp),
+                    color = colors.ink2,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

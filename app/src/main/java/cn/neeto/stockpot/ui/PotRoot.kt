@@ -81,6 +81,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
@@ -156,6 +157,7 @@ import cn.neeto.stockpot.ui.screens.TitleSwapScreen
 import cn.neeto.stockpot.ui.screens.WalletEditorScreen
 import cn.neeto.stockpot.ui.screens.WalletKindScreen
 import cn.neeto.stockpot.ui.theme.LocalPotColors
+import cn.neeto.stockpot.ui.theme.PorcelainDeck
 import kotlinx.coroutines.delay
 
 private data class PotTab(
@@ -1081,18 +1083,18 @@ fun PotRoot(
                         Surface(
                             color = colors.ink,
                             contentColor = colors.panel,
-                            shape = RoundedCornerShape(14.dp),
-                            shadowElevation = 6.dp,
+                            shape = RoundedCornerShape(50),
                         ) {
                             Row(
-                                modifier = Modifier.padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                modifier = Modifier.padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text("账目已删除", fontSize = 14.sp, color = colors.panel)
-                                Spacer(Modifier.width(6.dp))
+                                Text("账目已删除", fontSize = 14.sp, color = colors.onBrand)
+                                Spacer(Modifier.width(8.dp))
                                 PotPillButton(
                                     text = "撤销",
                                     icon = Icons.Outlined.Undo,
+                                    tone = cn.neeto.stockpot.ui.components.PillTone.Ghost,
                                     onClick = {
                                         val snapshot = undoSnapshot
                                         if (snapshot != null) vm.restoreLedger(snapshot)
@@ -1111,16 +1113,15 @@ fun PotRoot(
                     ) {
                         Surface(
                             color = colors.ink,
-                            contentColor = colors.panel,
-                            shape = RoundedCornerShape(14.dp),
-                            shadowElevation = 6.dp,
+                            contentColor = colors.onBrand,
+                            shape = RoundedCornerShape(50),
                             onClick = { toast = null },
                         ) {
                             Text(
                                 text = notice.orEmpty(),
                                 fontSize = 14.sp,
-                                color = colors.panel,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                                color = colors.onBrand,
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
                             )
                         }
                     }
@@ -1357,10 +1358,10 @@ private fun deletePrompt(entry: Entry): String {
 /* ------------------------------ 顶栏：会缩的页面标题 ------------------------------ */
 
 /** 大标题状态：标题 + 一行说明，给页面本身留的位置也就这么多。 */
-private val HeaderExpandedHeight = 58.dp
+private val HeaderExpandedHeight = 70.dp
 
 /** 收起后只剩一行小标题，跟系统顶栏一个高度感。 */
-private val HeaderCollapsedHeight = 34.dp
+private val HeaderCollapsedHeight = 38.dp
 
 /** 手指在列表上滑这么多，标题从大收到小。拉长一点，中间那些中间态才看得见。 */
 private val HeaderCollapseDistance = 118.dp
@@ -1409,8 +1410,8 @@ private fun PotHeader(
     // 文字比高度退得早（1.2 倍速度归零）：高度还没压到裁字的程度它就已经淡没了，
     // 不会出现"半截字被裁掉一半"的突兀感。
     val textFade = (1f - hide * 1.2f).coerceIn(0f, 1f)
-    // 24sp 到 16sp：收起来之后跟其他页面的小标题一个量级，不喧宾夺主
-    val titleSize = 24f + (16f - 24f) * c
+    // 32sp 到 20sp：Porcelain Deck 的屏幕标题是衬线大字，收起之后仍保留衬线的书卷气
+    val titleSize = 32f + (20f - 32f) * c
     val markSize = (24f + (18f - 24f) * c).dp
     // 说明那行比标题退得稍快一点（1.6 倍进度归零），免得小字糊在中间半透明
     val noteAlpha = ((1f - c * 1.6f) * textFade).coerceIn(0f, 1f)
@@ -1448,29 +1449,19 @@ private fun PotHeader(
                 modifier = Modifier.weight(1f),
                 label = "headerTitle",
             ) { (text, mark) ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = mark,
-                        contentDescription = null,
-                        tint = colors.brand,
-                        modifier = Modifier.size(markSize),
-                    )
-                    Spacer(Modifier.width((9f + (6.5f - 9f) * c).dp))
+                    // 标题就是衬线大字本身，不再在前面挂图标（Porcelain Deck：衬线提问，无衬线解释）
                     Text(
                         text = text,
+                        fontFamily = cn.neeto.stockpot.ui.theme.PorcelainDeck.Serif,
                         fontSize = titleSize.sp,
-                        lineHeight = (titleSize * 1.28f).sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = (-0.3).sp,
+                        lineHeight = (titleSize * 1.16f).sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = (-0.6f).sp,
                         color = colors.ink,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                }
             }
             if (trailingAction != null) {
                 Spacer(Modifier.width(8.dp))
@@ -1485,7 +1476,7 @@ private fun PotHeader(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
-                    color = colors.ink3.copy(alpha = noteAlpha),
+                    color = colors.ink2.copy(alpha = noteAlpha),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1494,7 +1485,7 @@ private fun PotHeader(
     }
 }
 
-/** 顶栏左边那颗小圆钮：一个动作，一个图标，不写字 */
+/** 顶栏右边那颗小圆钮：白底、发丝线、墨色图标（Porcelain Deck 的 44pt 圆形图标钮缩一档） */
 @Composable
 private fun HeaderAction(
     icon: ImageVector,
@@ -1502,18 +1493,20 @@ private fun HeaderAction(
     onClick: () -> Unit,
 ) {
     val colors = LocalPotColors.current
+    val shape = CircleShape
     Box(
         modifier = Modifier
-            .size(34.dp)
-            .clip(CircleShape)
-            .background(colors.panel2)
+            .size(38.dp)
+            .clip(shape)
+            .background(colors.panel)
+            .border(PorcelainDeck.Size.hairline, colors.lineStrong, shape)
             .clickable { onClick() },
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             icon,
             contentDescription = hint,
-            tint = colors.ink3,
+            tint = colors.ink,
             modifier = Modifier.size(18.dp),
         )
     }
@@ -1527,7 +1520,7 @@ private fun HeaderAction(
  * 分层只靠两样：底色比页面亮一点（panel vs canvas），外加一圈 1dp 的描边。
  * 不叠投影——浅色纸上多画几层反而会糊出一圈脏边。
  */
-private val PotBarHeight = 56.dp
+private val PotBarHeight = 64.dp
 private val PotBarInset = 4.dp
 
 /** 底栏加号在位置登记表里的键：「记一笔」没有来源行，就从这颗加号长出来。 */
@@ -1570,38 +1563,45 @@ private fun PotBottomBar(
         animationSpec = tween(durationMillis = if (showAdd) 160 else 90),
         label = "addAlpha",
     )
-    // 只靠底色差 + 一圈描边分层：panel 比 canvas 亮一点点，够了。
-    // 之前叠投影反而在纸色背景上糊出一圈脏边，看着很不自然。
-    val light = colors.canvas.luminance() > 0.5f
+    // 悬浮胶囊：白底 + 发丝线 + 很淡的投影（black 6% / r24 / y8），两侧留 20
     val haptics = rememberHaptics()
     val addAnchors = LocalRowAnchors.current
     Row(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .height(PotBarHeight)
-                .background(if (light) colors.panel else colors.panel2, PotBarShape)
+                .shadow(
+                    elevation = 10.dp,
+                    shape = PotBarShape,
+                    clip = false,
+                    ambientColor = colors.barShadow,
+                    spotColor = colors.barShadow,
+                )
+                .background(colors.panel, PotBarShape)
                 .border(
-                    width = 1.dp,
-                    color = if (light) colors.line else colors.lineStrong,
+                    width = PorcelainDeck.Size.hairline,
+                    color = colors.lineStrong,
                     shape = PotBarShape,
                 )
                 .padding(PotBarInset),
         ) {
             val slot = maxWidth / items.size
+            // 选中格：内嵌的瓷井色胶囊，不做彩色底
             Box(
                 modifier = Modifier
                     .offset { IntOffset((slot * slotPosition).roundToPx(), 0) }
                     .width(slot)
                     .fillMaxHeight()
                     .clip(PotBarShape)
-                    .background(colors.brandTint),
+                    .background(colors.panel2),
             )
             Row(
                 modifier = Modifier.fillMaxSize(),
@@ -1629,7 +1629,8 @@ private fun PotBottomBar(
                             scaleX = addScale
                             scaleY = addScale
                         }
-                        .background(colors.brand, CircleShape)
+                        // 实黑圆钮：全屏唯一的主操作，白字白加号
+                        .background(colors.ink, CircleShape)
                         .clickable {
                             haptics(Haptic.Tap)
                             onAdd()
@@ -1651,9 +1652,9 @@ private fun PotBottomBar(
 @Composable
 private fun RowScope.TabCell(item: PotTab, active: Boolean, onClick: () -> Unit) {
     val colors = LocalPotColors.current
-    // 滑块在两层之间滑，文字跟着变深，不用再做一块自己的底色
+    // 选中：墨色图标 + 墨色标签；未选中：次级灰
     val tone by animateColorAsState(
-        targetValue = if (active) colors.brandInk else colors.ink3,
+        targetValue = if (active) colors.ink else colors.ink2,
         animationSpec = tween(200),
         label = "tabTone",
     )
@@ -1681,16 +1682,12 @@ private fun RowScope.TabCell(item: PotTab, active: Boolean, onClick: () -> Unit)
             imageVector = if (active) item.iconActive else item.icon,
             contentDescription = item.label,
             tint = tone,
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(21.dp),
         )
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(3.dp))
         Text(
             text = item.label,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 11.sp,
-                lineHeight = 14.sp,
-                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-            ),
+            style = PorcelainDeck.Tab.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium),
             color = tone,
             textAlign = TextAlign.Center,
             maxLines = 1,

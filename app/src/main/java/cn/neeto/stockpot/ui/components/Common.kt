@@ -45,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
@@ -62,6 +63,7 @@ import cn.neeto.stockpot.core.data.Fmt
 import cn.neeto.stockpot.core.model.Kind
 import cn.neeto.stockpot.ui.theme.LocalPotColors
 import cn.neeto.stockpot.ui.theme.MoneyStyle
+import cn.neeto.stockpot.ui.theme.PorcelainDeck
 import cn.neeto.stockpot.ui.theme.PotCardShape
 
 /**
@@ -79,16 +81,31 @@ fun overlayBottomPadding(extra: Dp = 0.dp): Dp =
 fun PotCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
-    padding: androidx.compose.foundation.layout.PaddingValues = androidx.compose.foundation.layout.PaddingValues(16.dp),
+    padding: androidx.compose.foundation.layout.PaddingValues =
+        androidx.compose.foundation.layout.PaddingValues(PorcelainDeck.Space.cardPadding),
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
     val colors = LocalPotColors.current
     val shape = PotCardShape
-    // 不点的时候只画圆角背景，不做 clip：clip 会为整张卡建一个图层，列表滑动时每帧都要还这笔账
+    // Porcelain Deck 的卡片：白面 + 0.5dp 发丝线 + 几乎看不见的投影（读作「浮起」而不是「厚度」）
     val base = modifier
         .fillMaxWidth()
-        .then(if (onClick != null) Modifier.clip(shape) else Modifier)
+        .then(
+            if (onClick != null) {
+                Modifier.shadow(
+                    elevation = 5.dp,
+                    shape = shape,
+                    clip = false,
+                    ambientColor = colors.cardShadow,
+                    spotColor = colors.cardShadow,
+                )
+            } else {
+                Modifier
+            },
+        )
+        .clip(shape)
         .background(colors.panel, shape)
+        .border(PorcelainDeck.Size.hairline, colors.lineStrong, shape)
         .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
         .padding(padding)
     Column(modifier = base, content = content)
@@ -133,9 +150,8 @@ fun SectionTitle(
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.labelMedium,
-            color = colors.ink3,
-            letterSpacing = 0.6.sp,
+            style = PorcelainDeck.Section,
+            color = colors.ink2,
         )
         trailing?.invoke()
     }
@@ -151,9 +167,10 @@ fun Segmented(
 ) {
     val colors = LocalPotColors.current
     val haptics = rememberHaptics()
+    // 底槽是瓷井色，选中那块是浮在上面的白片（同底栏胶囊的语言）
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(50))
             .background(colors.panel2)
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -163,21 +180,22 @@ fun Segmented(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(9.dp))
+                    .clip(RoundedCornerShape(50))
                     .background(if (active) colors.panel else Color.Transparent)
+                    .then(if (active) Modifier.border(0.5.dp, colors.lineStrong, RoundedCornerShape(50)) else Modifier)
                     .clickable {
                         // 已经选中的那格不再震，免得点了个寂寞
                         if (!active) haptics(Haptic.Tap)
                         onSelect(value)
                     }
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 7.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = label,
                     fontSize = 13.sp,
                     fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
-                    color = if (active) colors.ink else colors.ink3,
+                    color = if (active) colors.ink else colors.ink2,
                     maxLines = 1,
                 )
             }
@@ -204,11 +222,12 @@ fun Chip(
         },
         modifier = modifier,
         shape = CircleShape,
-        color = if (active) colors.brandTint else colors.panel,
-        border = BorderStroke(1.dp, if (active) Color.Transparent else colors.line),
+        // 只走墨黑 / 白两种：选中是实黑胶囊，没选中是白底发丝线
+        color = if (active) colors.ink else colors.panel,
+        border = BorderStroke(0.5.dp, if (active) Color.Transparent else colors.lineStrong),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (dotColor != null) {
@@ -223,7 +242,7 @@ fun Chip(
             Text(
                 text = label,
                 fontSize = 13.sp,
-                color = if (active) colors.brandInk else colors.ink2,
+                color = if (active) colors.onBrand else colors.ink2,
                 fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
                 maxLines = 1,
             )
@@ -239,17 +258,19 @@ fun CategoryAvatar(
     size: Int = 38,
 ) {
     val colors = LocalPotColors.current
-    val palette = colors.chartPalette
+    // 粉彩内容片（黄油 / 鼠尾草 / 薄雾三色循环），配同色系深字；不再临时算透明色
+    val chips = colors.chips
     val key = name.substringAfterLast('/').ifEmpty { name }
-    val color = palette[(key.hashCode().let { if (it < 0) -it else it }) % palette.size]
+    val chip = chips[(key.hashCode().let { if (it < 0) -it else it }) % chips.size]
+    val color = chip.second
     Box(
         modifier = modifier
             .size(size.dp)
-            .clip(RoundedCornerShape((size / 2.6).dp))
-            .background(color.copy(alpha = 0.14f)),
+            .clip(RoundedCornerShape((size / 4).dp))
+            .background(chip.first),
         contentAlignment = Alignment.Center,
     ) {
-        // 分类配了图标就画图标，同色系、同底色；没配就退回首字
+        // 分类配了图标就画图标，同色系；没配就退回首字
         val iconKey = LocalCategoryIcons.current[name].orEmpty()
         if (categoryIcon(iconKey) != null) {
             CategoryGlyph(iconKey, size = (size * 0.52f).dp, tint = color)
@@ -335,33 +356,48 @@ fun EmptyState(
     action: (@Composable () -> Unit)? = null,
 ) {
     val colors = LocalPotColors.current
+    // 空状态就是「牌堆已经清空」：一张白卡，衬线说结论，无衬线补一句解释
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 28.dp, vertical = 56.dp),
+            .padding(horizontal = 4.dp, vertical = 28.dp)
+            .clip(PotCardShape)
+            .background(colors.panel)
+            .border(PorcelainDeck.Size.hairline, colors.lineStrong, PotCardShape)
+            .padding(horizontal = 26.dp, vertical = 34.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
             Modifier
-                .size(52.dp)
+                .size(36.dp)
                 .clip(CircleShape)
-                .background(colors.panel2),
+                .background(colors.panel)
+                .border(PorcelainDeck.Size.hairline, colors.lineStrong, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Text("🍲", fontSize = 22.sp)
+            Box(
+                Modifier
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(colors.accent),
+            )
         }
-        Spacer(Modifier.height(14.dp))
-        Text(title, style = MaterialTheme.typography.titleMedium, color = colors.ink, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(16.dp))
+        Text(
+            title,
+            style = PorcelainDeck.Question,
+            color = colors.ink,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(8.dp))
         Text(
             body,
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.ink3,
+            style = PorcelainDeck.Body,
+            color = colors.ink2,
             textAlign = TextAlign.Center,
-            lineHeight = 19.sp,
         )
         if (action != null) {
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(20.dp))
             action()
         }
     }
@@ -389,7 +425,7 @@ fun SheetHeader(
             Spacer(Modifier.width(4.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleLarge, color = colors.ink)
+            Text(title, style = PorcelainDeck.Question, color = colors.ink)
             if (subtitle != null) {
                 Spacer(Modifier.height(2.dp))
                 Text(
@@ -420,7 +456,7 @@ fun Hairline(modifier: Modifier = Modifier) {
     Box(
         modifier
             .fillMaxWidth()
-            .height(1.dp)
+            .height(PorcelainDeck.Size.hairline)
             .background(colors.line),
     )
 }
@@ -473,6 +509,7 @@ fun PotSheet(
         sheetState = sheetState,
         containerColor = colors.panel,
         contentColor = colors.ink,
+        shape = RoundedCornerShape(topStart = PorcelainDeck.Radius.card, topEnd = PorcelainDeck.Radius.card),
         contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
         dragHandle = { SheetGrabber() },
     ) {
@@ -505,57 +542,40 @@ fun SheetActions(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // 图标和文字得放在 Row 里排队；早先这里是个 Box，
-        // 两个子元素都往正中摆，图标就压在「取消」两个字上
-        Row(
+        // Porcelain Deck 的一对胶囊：描边「先不」+ 实黑「确定」，等宽、52 高、纯文字
+        val pillShape = RoundedCornerShape(50)
+        Box(
             modifier = Modifier
                 .weight(1f)
-                .clip(RoundedCornerShape(14.dp))
-                .background(colors.panel2)
+                .height(PorcelainDeck.Size.pillHeight)
+                .clip(pillShape)
+                .background(colors.panel)
+                .border(PorcelainDeck.Size.hairline, colors.lineStrong, pillShape)
                 .clickable {
                     haptics(Haptic.Tap)
                     onCancel()
-                }
-                .padding(vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
+                },
+            contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Outlined.Close, contentDescription = null, tint = colors.ink2, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("取消", fontSize = 15.sp, color = colors.ink2, maxLines = 1)
+            Text("取消", style = PorcelainDeck.Pill, color = colors.ink, maxLines = 1)
         }
-        Row(
+        Box(
             modifier = Modifier
                 .weight(1f)
-                .clip(RoundedCornerShape(14.dp))
-                .background(
-                    when {
-                        !enabled -> colors.panel2
-                        danger -> colors.danger
-                        else -> colors.brand
-                    },
-                )
+                .height(PorcelainDeck.Size.pillHeight)
+                .clip(pillShape)
+                .background(if (enabled) colors.ink else colors.panel2)
                 .clickable(enabled = enabled) {
                     haptics(Haptic.Confirm)
                     onConfirm()
-                }
-                .padding(vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
+                },
+            contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                if (danger) Icons.Outlined.DeleteOutline else Icons.Outlined.Check,
-                contentDescription = null,
-                tint = if (enabled) colors.onBrand else colors.ink3,
-                modifier = Modifier.size(16.dp),
-            )
-            Spacer(Modifier.width(6.dp))
             Text(
                 text = confirmText,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
+                style = PorcelainDeck.Pill,
                 color = if (enabled) colors.onBrand else colors.ink3,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -576,9 +596,9 @@ fun PotConfirmSheet(
 ) {
     val colors = LocalPotColors.current
     PotSheet(onDismiss = onDismiss) {
-        Text(title, style = MaterialTheme.typography.titleLarge, color = colors.ink)
-        Spacer(Modifier.height(6.dp))
-        Text(body, style = MaterialTheme.typography.bodySmall, color = colors.ink3, lineHeight = 20.sp)
+        Text(title, style = PorcelainDeck.Question, color = colors.ink)
+        Spacer(Modifier.height(8.dp))
+        Text(body, style = PorcelainDeck.Body, color = colors.ink2)
         SheetActions(
             confirmText = confirmText,
             onConfirm = onConfirm,
@@ -602,15 +622,16 @@ fun SheetField(
 ) {
     val colors = LocalPotColors.current
     Column(modifier) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = colors.ink3)
-        Spacer(Modifier.height(5.dp))
+        Text(label, style = PorcelainDeck.Section, color = colors.ink2)
+        Spacer(Modifier.height(6.dp))
         androidx.compose.foundation.text.BasicTextField(
             value = value,
             onValueChange = onValueChange,
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(PorcelainDeck.Radius.field))
                 .background(colors.panel2)
+                .border(0.5.dp, colors.line, RoundedCornerShape(PorcelainDeck.Radius.field))
                 .padding(horizontal = 14.dp, vertical = 13.dp),
             singleLine = true,
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.ink),
@@ -657,8 +678,9 @@ fun InlineField(
         onValueChange = onValueChange,
         modifier = modifier
             .height(height)
-            .clip(RoundedCornerShape(12.dp))
-            .background(colors.panel2),
+            .clip(RoundedCornerShape(PorcelainDeck.Radius.field))
+            .background(colors.panel2)
+            .border(0.5.dp, colors.line, RoundedCornerShape(PorcelainDeck.Radius.field)),
         singleLine = true,
         textStyle = textStyle,
         cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.brand),
@@ -763,24 +785,30 @@ fun PotPillButton(
     onClick: () -> Unit,
 ) {
     val colors = LocalPotColors.current
+    // 胶囊只有两种语气：实黑（主要）与白底描边（次要）；危险动作仍是白底描边，字色退到陶土
+    val solid = tone == PillTone.Tinted
     val bg = when (tone) {
-        PillTone.Tinted -> colors.brandTint
-        PillTone.Ghost -> colors.panel2
-        PillTone.Danger -> colors.danger.copy(alpha = 0.12f)
+        PillTone.Tinted -> colors.ink
+        PillTone.Ghost -> colors.panel
+        PillTone.Danger -> colors.panel
     }
     val fg = when (tone) {
-        PillTone.Tinted -> colors.brandInk
-        PillTone.Ghost -> colors.ink2
-        PillTone.Danger -> colors.danger
+        PillTone.Tinted -> colors.onBrand
+        PillTone.Ghost -> colors.ink
+        PillTone.Danger -> colors.expense
     }
+    val shape = RoundedCornerShape(50)
     Row(
         modifier = modifier
             .then(if (fullWidth) Modifier.fillMaxWidth() else Modifier)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(shape)
             .background(bg)
+            .then(
+                if (solid) Modifier else Modifier.border(0.5.dp, colors.lineStrong, shape),
+            )
             .clickable(enabled = enabled) { onClick() }
             .padding(
-                horizontal = if (fullWidth) 14.dp else 12.dp,
+                horizontal = if (fullWidth) 16.dp else 13.dp,
                 // 整宽的那颗要跟旁边的卡片一样高（卡片是 14dp 上下内边距）
                 vertical = if (fullWidth) 14.dp else 8.dp,
             ),
@@ -829,21 +857,22 @@ fun IconSegmented(
     val haptics = rememberHaptics()
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(colors.panel2)
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         options.forEach { option ->
             val active = option.id == selected
-            // 收支各自带色：支出红、收入绿，选中时一眼能认出方向
-            val activeSoft = option.tintSoft ?: colors.brandTint
-            val activeInk = option.tint ?: colors.brandInk
+            // 选中那块是浮在井色上的白片；语义色（支出红 / 收入绿）只落在字和图标上
+            val activeInk = option.tint ?: colors.ink
+            val shape = RoundedCornerShape(11.dp)
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(if (active) activeSoft else Color.Transparent)
+                    .clip(shape)
+                    .background(if (active) colors.panel else Color.Transparent)
+                    .then(if (active) Modifier.border(0.5.dp, colors.lineStrong, shape) else Modifier)
                     .clickable {
                         if (!active) haptics(Haptic.Tap)
                         onSelect(option.id)
@@ -858,12 +887,12 @@ fun IconSegmented(
                     tint = if (active) activeInk else colors.ink3,
                     modifier = Modifier.size(15.dp),
                 )
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(5.dp))
                 Text(
                     text = option.label,
                     fontSize = 12.5.sp,
                     fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
-                    color = if (active) activeInk else colors.ink3,
+                    color = if (active) activeInk else colors.ink2,
                     maxLines = 1,
                 )
             }
@@ -888,34 +917,32 @@ fun PrimaryButton(
 ) {
     val colors = LocalPotColors.current
     val haptics = rememberHaptics()
+    val shape = RoundedCornerShape(50)
+    // 实黑胶囊：Porcelain Deck 里唯一的「确定要做」按钮
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            // 不可用时退成淡品牌色 + 淡字，而不是半透明的一坨深绿：
-            // 后者在浅色底上像块脏斑，字也糊在一起
-            .background(if (enabled) colors.brand else colors.brandTint)
+            .clip(shape)
+            .background(if (enabled) colors.ink else colors.panel2)
             .clickable(enabled = enabled) {
                 haptics(Haptic.Confirm)
                 onClick()
             }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 22.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         if (icon != null) {
             Icon(
                 icon,
                 contentDescription = null,
-                tint = if (enabled) colors.onBrand else colors.brandInk.copy(alpha = 0.4f),
-                modifier = Modifier.size(16.dp),
+                tint = if (enabled) colors.onBrand else colors.ink3,
+                modifier = Modifier.size(17.dp),
             )
         }
         Text(
             text,
-            color = if (enabled) colors.onBrand else colors.brandInk.copy(alpha = 0.4f),
-            fontSize = 15.sp,
-            lineHeight = 20.sp,
-            fontWeight = FontWeight.Medium,
+            color = if (enabled) colors.onBrand else colors.ink3,
+            style = PorcelainDeck.Pill,
             maxLines = 1,
         )
     }
@@ -930,23 +957,24 @@ fun GhostButton(
 ) {
     val colors = LocalPotColors.current
     val haptics = rememberHaptics()
+    val shape = RoundedCornerShape(50)
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(shape)
             .background(colors.panel)
-            .border(1.dp, colors.line, RoundedCornerShape(12.dp))
+            .border(PorcelainDeck.Size.hairline, colors.lineStrong, shape)
             .clickable {
                 haptics(Haptic.Tap)
                 onClick()
             }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 22.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, tint = colors.ink2, modifier = Modifier.size(16.dp))
+            Icon(icon, contentDescription = null, tint = colors.ink, modifier = Modifier.size(17.dp))
         }
-        Text(text, color = colors.ink2, fontSize = 15.sp, lineHeight = 20.sp, maxLines = 1)
+        Text(text, style = PorcelainDeck.Pill, color = colors.ink, maxLines = 1)
     }
 }
 
@@ -965,18 +993,18 @@ fun QuietButton(
     val haptics = rememberHaptics()
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(50))
             .clickable {
                 haptics(Haptic.Tap)
                 onClick()
             }
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, tint = colors.ink3, modifier = Modifier.size(16.dp))
+            Icon(icon, contentDescription = null, tint = colors.ink2, modifier = Modifier.size(16.dp))
         }
-        Text(text, color = colors.ink3, fontSize = 15.sp, lineHeight = 20.sp, maxLines = 1)
+        Text(text, color = colors.ink2, style = PorcelainDeck.Meta, maxLines = 1)
     }
 }

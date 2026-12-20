@@ -78,6 +78,7 @@ import cn.neeto.stockpot.ui.components.rememberHaptics
 import cn.neeto.stockpot.ui.components.YearBars
 import cn.neeto.stockpot.ui.theme.LocalPotColors
 import cn.neeto.stockpot.ui.theme.MoneyStyle
+import cn.neeto.stockpot.ui.theme.PorcelainDeck
 
 private data class ProjectPeek(val id: String, val name: String, val expense: Long, val count: Int)
 
@@ -196,8 +197,8 @@ fun OverviewScreen(
             ) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 108.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 110.dp),
+                    verticalArrangement = Arrangement.spacedBy(PorcelainDeck.Space.cardGap),
                 ) {
 
         item(key = "hero", contentType = "card") {
@@ -670,16 +671,15 @@ private fun HeroCard(
     val net = income - expense
     val label = if (range == "month") "本月支出" else "本年支出"
 
-    PotCard(padding = PaddingValues(18.dp)) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = colors.ink3)
-        Spacer(Modifier.height(6.dp))
-        // 大金额也按宽度收：八位数加千分位在 34sp 下会顶出去
-        MoneyText(
+    PotCard(padding = PaddingValues(PorcelainDeck.Space.cardPadding)) {
+        Text(label, style = PorcelainDeck.Section, color = colors.ink2)
+        Spacer(Modifier.height(8.dp))
+        // 主数字用衬线 figure：这是整页的「结论」，字号跟着卡片宽度收一档
+        Text(
             text = Fmt.yuan(expense),
+            style = PorcelainDeck.Figure.copy(fontSize = 36.sp, lineHeight = 40.sp, letterSpacing = (-0.8).sp),
             color = colors.ink,
-            maxSize = 34.sp,
-            minSize = 20.sp,
-            weight = FontWeight.SemiBold,
+            maxLines = 1,
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(6.dp))
@@ -689,8 +689,8 @@ private fun HeroCard(
                 range == "month" && count > 0 -> "日均 ${Fmt.yuan(dailyAverage)}  ·  $count 笔"
                 else -> "还没有记录"
             },
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.ink3,
+            style = PorcelainDeck.Meta.copy(fontSize = 13.sp),
+            color = colors.ink2,
         )
         Spacer(Modifier.height(14.dp))
         Hairline()

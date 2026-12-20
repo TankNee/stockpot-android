@@ -58,6 +58,7 @@ import cn.neeto.stockpot.ui.components.Haptic
 import cn.neeto.stockpot.ui.components.rememberHaptics
 import cn.neeto.stockpot.ui.theme.LocalPotColors
 import cn.neeto.stockpot.ui.theme.MoneyStyle
+import cn.neeto.stockpot.ui.theme.PorcelainDeck
 
 /** 负债：信用卡或余额为负。 */
 private fun isLiability(wallet: Wallet): Boolean = wallet.kind == "credit" || wallet.balance < 0
@@ -204,7 +205,8 @@ private fun FundsContent(
                     Spacer(Modifier.height(5.dp))
                     Text(
                         text = Fmt.yuan(net),
-                        style = MoneyStyle.copy(fontSize = 32.sp, fontWeight = FontWeight.SemiBold),
+                        // 统计大数字用衬线（Porcelain Deck 的 figure）
+                        style = PorcelainDeck.Figure.copy(fontSize = 42.sp, lineHeight = 46.sp),
                         color = if (net < 0) colors.expense else colors.ink,
                         maxLines = 1,
                     )
@@ -460,7 +462,7 @@ private fun WalletRow(wallet: Wallet, onClick: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(
                 wallet.name,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.titleMedium,
                 color = colors.ink,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -511,9 +513,10 @@ internal fun PaneSwitch(pane: String, onSelect: (String) -> Unit) {
         Triple(PANE_FUNDS, "资金", Icons.Outlined.AccountBalanceWallet),
         Triple(PANE_ITEMS, "物品", Icons.Outlined.Inventory2),
     )
+    // 两格小切换：井色底槽，选中那块是实黑胶囊（白字），未选中是次级灰
     Row(
         Modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(50))
             .background(colors.panel2)
             .padding(2.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -523,26 +526,26 @@ internal fun PaneSwitch(pane: String, onSelect: (String) -> Unit) {
             val active = pane == value
             Row(
                 Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (active) colors.panel else Color.Transparent)
+                    .clip(RoundedCornerShape(50))
+                    .background(if (active) colors.ink else Color.Transparent)
                     .clickable {
                         if (!active) haptics(Haptic.Tap)
                         onSelect(value)
                     }
-                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                    .padding(horizontal = 11.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
                     icon,
                     contentDescription = null,
-                    tint = if (active) colors.brand else colors.ink3,
+                    tint = if (active) colors.onBrand else colors.ink2,
                     modifier = Modifier.size(13.dp),
                 )
                 Spacer(Modifier.width(4.dp))
                 Text(
                     label,
                     fontSize = 12.sp,
-                    color = if (active) colors.ink else colors.ink3,
+                    color = if (active) colors.onBrand else colors.ink2,
                     fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
                     maxLines = 1,
                 )

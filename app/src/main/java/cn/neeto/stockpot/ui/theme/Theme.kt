@@ -57,7 +57,28 @@ data class PotColors(
     /** 图表 / 分类色带用的那一组：同一套纸里挑出来的，放在一起不会打架。 */
     val chartPalette: List<Color>,
     val onBrand: Color = Color.White,
-)
+    /** 陶土色：Porcelain Deck 里唯一的暖色标记（头像圆点、今日柱顶的点）。 */
+    val accent: Color = PorcelainDeck.Light.accent,
+    val chipButter: Color = PorcelainDeck.Light.chipButter,
+    val chipButterInk: Color = PorcelainDeck.Light.chipButterInk,
+    val chipSage: Color = PorcelainDeck.Light.chipSage,
+    val chipSageInk: Color = PorcelainDeck.Light.chipSageInk,
+    val chipMist: Color = PorcelainDeck.Light.chipMist,
+    val chipMistInk: Color = PorcelainDeck.Light.chipMistInk,
+    /** 助手气泡底色（无描边、22 圆角）。 */
+    val bubble: Color = PorcelainDeck.Light.bubble,
+    /** 卡片 / 底栏那层几乎看不见的投影色。 */
+    val cardShadow: Color = PorcelainDeck.Light.cardShadow,
+    val barShadow: Color = PorcelainDeck.Light.barShadow,
+) {
+    /** 三组粉彩内容色循环：分类头像、状态标签用。 */
+    val chips: List<Pair<Color, Color>>
+        get() = listOf(
+            chipButter to chipButterInk,
+            chipSage to chipSageInk,
+            chipMist to chipMistInk,
+        )
+}
 
 /** 预设里的一块色：名字 + 色值，主题页照着原图摆一排。 */
 data class PaletteSwatch(val name: String, val color: Color) {
@@ -78,6 +99,16 @@ enum class PotPalette(
     /** 原图底下那三块预设色，顺序也照原图。 */
     val swatches: List<PaletteSwatch>,
 ) {
+    Porcelain(
+        id = "porcelain",
+        label = "瓷白卡组",
+        hint = "暖瓷画布上摞一叠白色发丝线卡片，衬线提问、无衬线解释",
+        swatches = listOf(
+            PaletteSwatch("瓷白", PorcelainDeck.Light.canvas),
+            PaletteSwatch("墨黑", PorcelainDeck.Light.ink),
+            PaletteSwatch("陶土", PorcelainDeck.Light.accent),
+        ),
+    ),
     Pistachio(
         id = "pistachio",
         label = "开心果绿",
@@ -132,14 +163,10 @@ enum class PotPalette(
 
     companion object {
         /**
-         * 老版本存的是 macaron / paper，现在没有这两套了：
-         * 按气味就近接过去，别让升级的人一睁眼回到默认。
+         * 全应用已经统一到 Porcelain Deck 这一套设计语言：不管以前存的是哪套纸，
+         * 一律落回 Porcelain。旧的那些枚举还留着，是给小组件和预览单独取色用的。
          */
-        fun of(id: String?): PotPalette = when (id) {
-            "macaron" -> Pistachio
-            "paper" -> LemonAsh
-            else -> entries.firstOrNull { it.id == id } ?: Pistachio
-        }
+        fun of(id: String?): PotPalette = Porcelain
     }
 }
 
@@ -435,7 +462,63 @@ private val mintDark = PotColors(
     onBrand = Color(0xFF10221A),
 )
 
+/** Porcelain Deck：颜色全部来自 [PorcelainDeck] Token，这里只做语义映射。 */
+private fun porcelainColors(dark: Boolean): PotColors {
+    val t = PorcelainDeck.palette(dark)
+    return PotColors(
+        canvas = t.canvas,
+        panel = t.surface,
+        panel2 = t.well,
+        line = t.hairlineSoft,
+        lineStrong = t.hairline,
+        ink = t.ink,
+        ink2 = t.secondary,
+        ink3 = t.tertiary,
+        brand = t.ink,
+        brandInk = t.ink,
+        brandTint = t.well,
+        // 记账仍守「支出红、收入绿」，但音量压到陶土 / 鼠尾草那一档，不抢陶土点
+        danger = if (dark) Color(0xFFE08A76) else Color(0xFFB4533D),
+        success = if (dark) Color(0xFF8FBF9C) else Color(0xFF4E7A57),
+        expense = if (dark) Color(0xFFE08A76) else Color(0xFFB4533D),
+        income = if (dark) Color(0xFF8FBF9C) else Color(0xFF4E7A57),
+        chartPalette = if (dark) listOf(
+            Color(0xFFF4F2ED),
+            Color(0xFFD9714E),
+            Color(0xFF8FA58C),
+            Color(0xFF93A6B5),
+            Color(0xFFD9C48E),
+            Color(0xFFC9A2A0),
+            Color(0xFFA7A9C4),
+            Color(0xFFB9B2A6),
+        ) else listOf(
+            Color(0xFF111111),
+            Color(0xFFD9714E),
+            Color(0xFF8FA58C),
+            Color(0xFF93A6B5),
+            Color(0xFFD9C48E),
+            Color(0xFFC9A2A0),
+            Color(0xFFA7A9C4),
+            Color(0xFFB9B2A6),
+        ),
+        onBrand = if (dark) t.canvas else Color.White,
+        accent = t.accent,
+        chipButter = t.chipButter,
+        chipButterInk = t.chipButterInk,
+        chipSage = t.chipSage,
+        chipSageInk = t.chipSageInk,
+        chipMist = t.chipMist,
+        chipMistInk = t.chipMistInk,
+        bubble = t.bubble,
+        cardShadow = t.cardShadow,
+        barShadow = t.barShadow,
+    )
+}
+
+private val porcelainLight = porcelainColors(dark = false)
+
 private fun paletteColors(palette: PotPalette, dark: Boolean): PotColors = when (palette) {
+    PotPalette.Porcelain -> porcelainColors(dark)
     PotPalette.Pistachio -> if (dark) pistachioDark else pistachioLight
     PotPalette.Butter -> if (dark) butterDark else butterLight
     PotPalette.Peach -> if (dark) peachDark else peachLight
@@ -446,23 +529,23 @@ private fun paletteColors(palette: PotPalette, dark: Boolean): PotColors = when 
 /** 别的页面想偷看一眼某套纸（主题页里的预览卡用），不去动当前主题。 */
 fun previewColors(palette: PotPalette, dark: Boolean): PotColors = paletteColors(palette, dark)
 
-val LocalPotColors = staticCompositionLocalOf { pistachioLight }
+val LocalPotColors = staticCompositionLocalOf { porcelainLight }
 
 val PotShapes = Shapes(
-    extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
-    small = androidx.compose.foundation.shape.RoundedCornerShape(11.dp),
+    extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(5.dp),
+    small = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
     medium = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
     large = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
-    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(26.dp),
 )
 
 /**
  * 「一块」的圆角：卡片、日期分块、列表里的成组内容都用这一个。
  *
- * 以前各处各写一个数（12、14、18 混着来），同一屏里两个块挨着就能看出圆得不一样。
+ * Porcelain Deck 的卡片是 26pt 连续圆角，里面再叠小圆角（5 / 12）才显得是一张卡。
  * 要改圆的幅度只改这里，别在调用点再写死。
  */
-val PotCardRadius = 18.dp
+val PotCardRadius = PorcelainDeck.Radius.card
 val PotCardShape = androidx.compose.foundation.shape.RoundedCornerShape(PotCardRadius)
 
 /**
@@ -487,72 +570,33 @@ val MoneyStyle = TextStyle(
 )
 
 val PotTypography = Typography(
-    displaySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 34.sp,
-        lineHeight = 38.sp,
-        letterSpacing = (-0.9).sp,
-        fontFeatureSettings = "tnum",
-    ),
-    headlineMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 26.sp,
-        lineHeight = 30.sp,
-        letterSpacing = (-0.5).sp,
-    ),
-    titleLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 22.sp,
-        lineHeight = 26.sp,
-        letterSpacing = (-0.4).sp,
-    ),
-    titleMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
-        fontSize = 17.sp,
-        lineHeight = 24.sp,
-        letterSpacing = (-0.1).sp,
-    ),
+    // 衬线负责「提问」：页面标题、卡片标题、表格大标题
+    displaySmall = PorcelainDeck.Display,
+    headlineMedium = PorcelainDeck.Question,
+    titleLarge = PorcelainDeck.DetailQuestion,
+    titleMedium = PorcelainDeck.RowTitle,
+    // 无衬线负责「解释」：正文、标签、数据
     titleSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = PorcelainDeck.Sans,
         fontWeight = FontWeight.Medium,
         fontSize = 15.sp,
         lineHeight = 21.sp,
     ),
-    bodyLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 15.sp,
-        lineHeight = 22.sp,
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 15.sp,
-        lineHeight = 20.sp,
-    ),
+    bodyLarge = PorcelainDeck.Body,
+    bodyMedium = PorcelainDeck.Body,
     bodySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = PorcelainDeck.Sans,
         fontWeight = FontWeight.Normal,
         fontSize = 13.sp,
         lineHeight = 19.sp,
     ),
-    labelMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
-        fontSize = 13.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.1.sp,
-    ),
+    labelMedium = PorcelainDeck.Section,
     labelSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = PorcelainDeck.Sans,
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 15.sp,
-        letterSpacing = 0.3.sp,
+        letterSpacing = 0.2.sp,
     ),
 )
 

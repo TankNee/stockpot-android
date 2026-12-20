@@ -2,6 +2,7 @@ package cn.neeto.stockpot.ui.screens
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -60,6 +62,8 @@ import cn.neeto.stockpot.ui.components.rememberHaptics
 import cn.neeto.stockpot.ui.components.Haptic
 import cn.neeto.stockpot.ui.theme.LocalPotColors
 import cn.neeto.stockpot.ui.theme.MoneyStyle
+import cn.neeto.stockpot.ui.theme.PorcelainDeck
+import cn.neeto.stockpot.ui.theme.PotCardShape
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -104,37 +108,42 @@ internal fun ItemsContent(
     val rows = remember(shown) { shown.chunked(2) }
 
     LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 108.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(
+            start = PorcelainDeck.Space.screenMargin,
+            end = PorcelainDeck.Space.screenMargin,
+            top = 6.dp,
+            bottom = 110.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(PorcelainDeck.Space.cardGap),
     ) {
         item(key = "item-hero", contentType = "card") {
-            PotCard(padding = PaddingValues(18.dp)) {
+            PotCard(padding = PaddingValues(PorcelainDeck.Space.cardPadding)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("每天成本", style = MaterialTheme.typography.labelSmall, color = colors.ink3)
-                        Spacer(Modifier.height(5.dp))
+                        Text("每天成本", style = PorcelainDeck.Section, color = colors.ink2)
+                        Spacer(Modifier.height(6.dp))
                         Text(
                             text = "${Fmt.yuan(daily, signed = false)}/天",
-                            style = MoneyStyle.copy(fontSize = 28.sp, fontWeight = FontWeight.SemiBold),
+                            style = PorcelainDeck.Figure.copy(fontSize = 32.sp, lineHeight = 36.sp, letterSpacing = (-0.8).sp),
                             color = colors.ink,
                             maxLines = 1,
                         )
                     }
                     PotPillButton(text = "加一件", icon = Icons.Outlined.Add, onClick = onAdd)
                 }
-                Spacer(Modifier.height(5.dp))
+                Spacer(Modifier.height(6.dp))
                 Text(
                     text = if (items.isEmpty()) {
                         "拍张照，看看每件东西每天摊你多少钱"
                     } else {
                         "$activeCount 件在用 · 都是自己登记的实物，不联网、不上传"
                     },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.ink3,
+                    style = PorcelainDeck.Meta.copy(fontSize = 13.sp),
+                    color = colors.ink2,
                 )
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(16.dp))
                 Hairline()
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
                 Row(Modifier.fillMaxWidth()) {
                     ItemStat("件数", "${items.size}", Modifier.weight(1f))
                     ItemStat("在用", "$activeCount", Modifier.weight(1f))
@@ -151,16 +160,18 @@ internal fun ItemsContent(
                     modifier = Modifier.weight(1f),
                     onChange = { query = it },
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(10.dp))
+                val shape = CircleShape
                 Box(
                     Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.panel2)
+                        .size(46.dp)
+                        .clip(shape)
+                        .background(colors.panel)
+                        .border(PorcelainDeck.Size.hairline, colors.lineStrong, shape)
                         .clickable { onOpenSettings() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Outlined.Tune, contentDescription = "物品设置", tint = colors.ink3, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.Tune, contentDescription = "物品设置", tint = colors.ink, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -224,14 +235,16 @@ private fun ItemSearchField(
     onChange: (String) -> Unit,
 ) {
     val colors = LocalPotColors.current
+    val shape = CircleShape
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(colors.panel2)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
+            .clip(shape)
+            .background(colors.panel)
+            .border(PorcelainDeck.Size.hairline, colors.lineStrong, shape)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Outlined.Search, contentDescription = null, tint = colors.ink3, modifier = Modifier.size(16.dp))
+        Icon(Icons.Outlined.Search, contentDescription = null, tint = colors.ink2, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(8.dp))
         Box(Modifier.weight(1f)) {
             if (value.isEmpty()) {
@@ -275,20 +288,31 @@ private fun ItemCard(
     val daily = remember(item.price, item.boughtAt, item.status, item.retiredAt) { ItemMath.dailyCost(item) }
     val perUse = remember(item.price, item.uses) { ItemMath.costPerUse(item) }
 
+    // 白卡 + 发丝线 + 26 圆角：和资金栏的卡片是同一叠「牌」
+    val shape = PotCardShape
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .fillMaxWidth()
+            .shadow(
+                elevation = 5.dp,
+                shape = shape,
+                clip = false,
+                ambientColor = colors.cardShadow,
+                spotColor = colors.cardShadow,
+            )
+            .clip(shape)
             .background(colors.panel)
+            .border(PorcelainDeck.Size.hairline, colors.lineStrong, shape)
             .clickable {
                 haptics(Haptic.Tap)
                 onClick()
             }
-            .padding(12.dp),
+            .padding(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 item.name,
-                style = MaterialTheme.typography.bodyLarge,
+                style = PorcelainDeck.RowTitle,
                 color = colors.ink,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -325,9 +349,10 @@ private fun ItemCard(
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(3.dp))
+        // 每天摊多少钱是这张卡的主句：衬线小标题字号，不靠加粗喊
         Text(
             text = itemCostLine(item, daily, perUse, costMode),
-            style = MoneyStyle.copy(fontSize = 16.sp),
+            style = PorcelainDeck.RowTitle.copy(fontSize = 17.sp),
             color = if (item.status == ItemStatus.RETIRED) colors.ink3 else colors.ink,
             maxLines = 1,
         )
@@ -379,7 +404,20 @@ internal fun ItemPhoto(name: String, fallback: String, modifier: Modifier = Modi
         )
     } else {
         Box(modifier, contentAlignment = Alignment.Center) {
-            Text("📦", fontSize = 26.sp, color = Color.Unspecified)
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(LocalPotColors.current.panel2),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "物",
+                    fontFamily = PorcelainDeck.Serif,
+                    fontSize = 17.sp,
+                    color = LocalPotColors.current.ink3,
+                )
+            }
         }
     }
 }
@@ -387,19 +425,20 @@ internal fun ItemPhoto(name: String, fallback: String, modifier: Modifier = Modi
 @Composable
 internal fun ItemStatusBadge(status: String, modifier: Modifier = Modifier) {
     val colors = LocalPotColors.current
+    // 状态标签只用粉彩内容色：在用 = 鼠尾草、想要 = 黄油、闲置 = 薄雾、退役 = 瓷井灰
     val (bg, fg) = when (status) {
-        ItemStatus.IN_USE -> colors.brandTint to colors.brandInk
-        ItemStatus.WISH -> colors.brand.copy(alpha = 0.10f) to colors.brand
-        ItemStatus.RETIRED -> colors.panel2 to colors.ink3
-        else -> colors.panel2 to colors.ink2
+        ItemStatus.IN_USE -> colors.chipSage to colors.chipSageInk
+        ItemStatus.WISH -> colors.chipButter to colors.chipButterInk
+        ItemStatus.RETIRED -> colors.panel2 to colors.ink2
+        else -> colors.chipMist to colors.chipMistInk
     }
     Box(
         modifier
             .clip(CircleShape)
             .background(bg)
-            .padding(horizontal = 7.dp, vertical = 3.dp),
+            .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
-        Text(ItemMath.statusLabel(status), fontSize = 10.sp, color = fg, maxLines = 1)
+        Text(ItemMath.statusLabel(status), style = PorcelainDeck.Tag, color = fg, maxLines = 1)
     }
 }
 
@@ -408,10 +447,10 @@ private fun ItemKindBadge(label: String) {
     val colors = LocalPotColors.current
     Box(
         Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(colors.brandTint)
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .clip(CircleShape)
+            .background(colors.panel2)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
-        Text(label, fontSize = 10.sp, color = colors.brandInk, maxLines = 1)
+        Text(label, style = PorcelainDeck.Tag, color = colors.ink2, maxLines = 1)
     }
 }

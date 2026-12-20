@@ -238,7 +238,8 @@ fun DailyLine(
         val todayIndex = if (isCurrentMonth) trend.indexOfFirst { it.day == todayDay } else -1
         if (todayIndex >= 0) {
             val center = Offset(xOf(todayIndex), yOf(trend[todayIndex].expense))
-            drawCircle(colors.brand, radius = 4.dp.toPx(), center = center)
+            // 今天这颗点是全页唯一的陶土色「此刻」标记
+            drawCircle(colors.accent, radius = 4.dp.toPx(), center = center)
             drawCircle(colors.panel, radius = 1.8.dp.toPx(), center = center)
         }
 
@@ -724,6 +725,7 @@ fun Sparkline(
     modifier: Modifier = Modifier,
     height: androidx.compose.ui.unit.Dp = 42.dp,
 ) {
+    val colors = LocalPotColors.current
     val gradient = remember(color) {
         listOf(color.copy(alpha = 0.24f), color.copy(alpha = 0f))
     }
@@ -757,8 +759,8 @@ fun Sparkline(
                 join = androidx.compose.ui.graphics.StrokeJoin.Round,
             ),
         )
-        // 最新的点标出来，一眼能看出曲线停在哪儿
+        // 最新的点用陶土色标出来（Porcelain Deck 的「此刻」点），线本身仍走墨色
         val lastX = (size.width - 2.dp.toPx()).coerceAtLeast(0f)
-        drawCircle(color, radius = 2.4.dp.toPx(), center = Offset(lastX, yOf(values.last())))
+        drawCircle(colors.accent, radius = 3.dp.toPx(), center = Offset(lastX, yOf(values.last())))
     }
 }
