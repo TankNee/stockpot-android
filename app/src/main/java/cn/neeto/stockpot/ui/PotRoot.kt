@@ -26,7 +26,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -89,12 +88,15 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -159,6 +161,7 @@ import cn.neeto.stockpot.ui.screens.WalletKindScreen
 import cn.neeto.stockpot.ui.theme.LocalPotColors
 import cn.neeto.stockpot.ui.theme.PorcelainDeck
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 private data class PotTab(
     val id: String,
@@ -1522,9 +1525,27 @@ private fun HeaderAction(
 private val PotBarHeight = 64.dp
 private val PotBarInset = 4.dp
 
+/** 胶囊与加号之间的间距。 */
+private val PotBarAddGap = 10.dp
+
 /** 底栏加号在位置登记表里的键：「记一笔」没有来源行，就从这颗加号长出来。 */
 private const val ADD_ANCHOR = "ui:add"
 private val PotBarShape = RoundedCornerShape(percent = 50)
+
+/**
+ * 布局节点占满整行宽度，但内容只排到「让出 reserve 宽度」的位置，右边留给加号。
+ * reserve 在测量阶段才读：动画值放进来只触发重新布局，不会让调用方跟着重组。
+ */
+private fun Modifier.reserveEnd(reserve: () -> Dp): Modifier = layout { measurable, constraints ->
+    val width = constraints.maxWidth
+    val end = reserve().roundToPx().coerceIn(0, width)
+    val placeable = measurable.measure(
+        constraints.copy(minWidth = 0, maxWidth = width - end),
+    )
+    layout(width, placeable.height) {
+        placeable.place(0, 0)
+    }
+}
 
 @Composable
 private fun PotBottomBar(
@@ -1539,44 +1560,48 @@ private fun PotBottomBar(
     val colors = LocalPotColors.current
     // 滑块按「显示出来的这几格」算位置：关掉 AI 之后，设置从第 5 格变成第 4 格
     val index = items.indexOfFirst { it.id == selected }.coerceAtLeast(0)
-    // 滑块位置：切 tab 时从旧槽位滑到新槽位，带一点回弹，跟看盘软件那种手感一致
+    // 滑块位置：切 tab 时从旧槽位滑到新槽位。临界阻尼、不过冲——
+    // 0.76 的弹性换到最后一格时会先冲出去再弹回来，叠上胶囊变宽就像卡了一下又回弹
     val slotPosition by animateFloatAsState(
         targetValue = index.toFloat(),
-        animationSpec = spring(dampingRatio = 0.76f, stiffness = 420f),
+        animationSpec = spring(dampingRatio = 1f, stiffness = 480f),
         label = "barSlot",
     )
-    // 去设置页没有加号，胶囊要撑满整行：给加号那一格一个会伸缩的宽度，
-    // 胶囊跟着一点点变宽/变窄，而不是"啪"地跳一下。
-    val addSlot by animateDpAsState(
-        targetValue = if (showAdd) PotBarHeight + 10.dp else 0.dp,
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 320f),
-        label = "addSlot",
+    // 胶囊右侧让给加号的宽度（64dp 圆钮 + 10dp 间距）。用 tween 平滑收放：
+    // 之前用 spring 会有过冲，而且加号挂在 Row 上、在动画末尾被移出布局，
+    // 那 10dp 的 spacedBy 瞬间消失，胶囊就会先顿一下再弹开。
+    val addSpace by animateDpAsState(
+        targetValue = if (showAdd) PotBarHeight + PotBarAddGap else 0.dp,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "addSpace",
     )
     val addScale by animateFloatAsState(
         targetValue = if (showAdd) 1f else 0.55f,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = 460f),
+        animationSpec = spring(dampingRatio = 0.66f, stiffness = 460f),
         label = "addScale",
     )
     val addAlpha by animateFloatAsState(
         targetValue = if (showAdd) 1f else 0f,
-        animationSpec = tween(durationMillis = if (showAdd) 160 else 90),
+        animationSpec = tween(durationMillis = if (showAdd) 170 else 100),
         label = "addAlpha",
     )
-    // 悬浮胶囊：白底 + 发丝线 + 很淡的投影（black 6% / r24 / y8），两侧留 20
+    // 悬浮胶囊：白底 + 发丝线 + 很淡的投影（black 6% / r24 / y8），两侧留 20。
+    // 加号改成压在右端的独立图层，不再参与宽度分配：胶囊自己用 reserveEnd 收放，
+    // 两者互不挤占，切换时不会出现挤扁、跳宽或整条底栏跟着重组。
     val haptics = rememberHaptics()
     val addAnchors = LocalRowAnchors.current
-    Row(
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 12.dp)
+            .height(PotBarHeight),
     ) {
-        BoxWithConstraints(
+        Box(
             modifier = Modifier
-                .weight(1f)
-                .height(PotBarHeight)
+                .reserveEnd { addSpace }
+                .fillMaxHeight()
+                .fillMaxWidth()
                 .shadow(
                     elevation = 10.dp,
                     shape = PotBarShape,
@@ -1590,63 +1615,80 @@ private fun PotBottomBar(
                     color = colors.lineStrong,
                     shape = PotBarShape,
                 )
+                .clip(PotBarShape)
                 .padding(PotBarInset),
         ) {
-            val slot = maxWidth / items.size
             // 选中格：正圆（直径 = 胶囊内高 56dp），在槽位里水平居中。
-            // 之前是「槽宽 × 内高」的圆角块，槽比高宽一截，看着像被拍扁的胶囊。
+            // 位置在测量阶段按当前内宽算：宽度动画期间每帧跟着走，但不重组里面那排 tab。
             val dot = PotBarHeight - PotBarInset * 2
-            Box(
-                modifier = Modifier
-                    .offset {
-                        IntOffset(((slot - dot) / 2 + slot * slotPosition).roundToPx(), 0)
-                    }
-                    .size(dot)
-                    .clip(CircleShape)
-                    .background(colors.panel2),
-            )
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                items.forEach { item ->
-                    TabCell(item = item, active = item.id == selected) { onSelect(item.id) }
+            Layout(
+                contents = listOf(
+                    {
+                        Box(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(colors.panel2),
+                        )
+                    },
+                    {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            items.forEach { item ->
+                                TabCell(item = item, active = item.id == selected) { onSelect(item.id) }
+                            }
+                        }
+                    },
+                ),
+            ) { (dotContent, tabsContent), constraints ->
+                val width = constraints.maxWidth
+                val height = constraints.maxHeight
+                val dotPx = dot.roundToPx()
+                val dotNode = dotContent.first().measure(Constraints.fixed(dotPx, dotPx))
+                val tabsNode = tabsContent.first().measure(Constraints.fixed(width, height))
+                val slotPx = width / items.size.coerceAtLeast(1)
+                layout(width, height) {
+                    dotNode.place(
+                        x = ((slotPx - dotPx) / 2f + slotPx * slotPosition).roundToInt(),
+                        y = (height - dotPx) / 2,
+                    )
+                    tabsNode.place(0, 0)
                 }
             }
         }
-        if (addSlot > 0.5.dp) {
-            Box(
-                modifier = Modifier
-                    .width(addSlot)
-                    .height(PotBarHeight),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(PotBarHeight)
-                        // 记一笔的展开动画从这颗圆开始，先报个位置
-                        .then(addAnchors?.let { Modifier.rowAnchor(ADD_ANCHOR, it) } ?: Modifier)
-                        .graphicsLayer {
-                            alpha = addAlpha
-                            scaleX = addScale
-                            scaleY = addScale
-                        }
-                        // 实黑圆钮：全屏唯一的主操作，白字白加号
-                        .background(colors.ink, CircleShape)
-                        .clickable {
+        // 实黑圆钮：全屏唯一的主操作，白字白加号。固定在右端、始终 64dp 正圆，
+        // 只做 alpha / scale 两个图层属性，收起时不会被挤成椭圆。
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .size(PotBarHeight)
+                // 记一笔的展开动画从这颗圆开始，先报个位置
+                .then(addAnchors?.let { Modifier.rowAnchor(ADD_ANCHOR, it) } ?: Modifier)
+                .graphicsLayer {
+                    alpha = addAlpha
+                    scaleX = addScale
+                    scaleY = addScale
+                }
+                .background(colors.ink, CircleShape)
+                .then(
+                    if (showAdd) {
+                        Modifier.clickable {
                             haptics(Haptic.Tap)
                             onAdd()
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Filled.Add,
-                        contentDescription = addHint,
-                        tint = colors.onBrand,
-                        modifier = Modifier.size(26.dp),
-                    )
-                }
-            }
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Filled.Add,
+                contentDescription = if (showAdd) addHint else null,
+                tint = colors.onBrand,
+                modifier = Modifier.size(26.dp),
+            )
         }
     }
 }

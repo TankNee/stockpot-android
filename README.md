@@ -6,7 +6,7 @@
 
 ![Stockpot Mobile 浅色界面](docs/shots/hero.jpg)
 
-![version](https://img.shields.io/badge/version-0.19.50-111111) ![platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white) ![kotlin](https://img.shields.io/badge/Kotlin-2.1-7F52FF?logo=kotlin&logoColor=white) ![compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white) ![local-first](https://img.shields.io/badge/local--first-SQLite-D9714E)
+![version](https://img.shields.io/badge/version-0.19.51-111111) ![platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white) ![kotlin](https://img.shields.io/badge/Kotlin-2.1-7F52FF?logo=kotlin&logoColor=white) ![compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white) ![local-first](https://img.shields.io/badge/local--first-SQLite-D9714E)
 
 Stockpot Mobile 是桌面记账软件 [Stockpot](../stockpot) 的 Android 客户端。它不要求你注册账号：账本存在应用私有目录的 SQLite 数据库里，不登录就永远不出这台手机；登录只是**可选项**——登录之后整份账本同步到你自己（或默认的）服务器（[stockpot-server](../stockpot-server)）。行情和汇率是只读的公共接口，同样不需要账号。
 
