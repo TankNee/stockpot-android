@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -1525,15 +1524,6 @@ private fun HeaderAction(
 private val PotBarHeight = 64.dp
 private val PotBarInset = 4.dp
 
-/**
- * 胶囊两端的左右留白（上下仍是 PotBarInset）。
- *
- * 选中的圆盘（56dp）比图标和文字都大一圈：只按 4dp 的内边距排，圆盘落在第一格或
- * 最后一格时几乎贴着圆角边，另一头却是一枚小图标，一眼看过去整条底栏像往那头偏了。
- * 两头各多留 8dp，圆盘和图标都离边有口气，五个格子在胶囊里也是居中的。
- */
-private val PotBarEndInset = 12.dp
-
 /** 胶囊与加号之间的间距。 */
 private val PotBarAddGap = 10.dp
 
@@ -1625,46 +1615,43 @@ private fun PotBottomBar(
                     shape = PotBarShape,
                 )
                 .clip(PotBarShape)
-                .padding(horizontal = PotBarEndInset, vertical = PotBarInset),
+                .padding(PotBarInset),
         ) {
-            // 选中格：正圆（直径 = 胶囊内高 56dp），在槽位里水平居中。
-            // 位置在测量阶段按当前内宽算：宽度动画期间每帧跟着走，但不重组里面那排 tab。
+            // 选中圆盘 = 56dp 正圆，正好是胶囊（64dp）同心内缩 4dp 的样子。
+            // 每格都按圆盘宽（56dp）排：两端贴住内容区边缘（离壳体只有 4dp），
+            // 中间均分剩余宽度。这样圆盘选中最左或最右时跟壳子只隔 4dp 的弧边，
+            // 像参考稿那样贴边；未选中的小图标在自己的 56dp 格子里居中，两端留白
+            // 一样宽，不会再出现一头紧一头松。位置在测量阶段按当前内宽算：
+            // 宽度动画期间每帧跟着走，但不重组里面那排 tab。
             val dot = PotBarHeight - PotBarInset * 2
             Layout(
-                contents = listOf(
-                    {
-                        Box(
-                            Modifier
-                                .clip(CircleShape)
-                                .background(colors.panel2),
-                        )
-                    },
-                    {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            items.forEach { item ->
-                                TabCell(item = item, active = item.id == selected) { onSelect(item.id) }
-                            }
-                        }
-                    },
-                ),
-            ) { (dotContent, tabsContent), constraints ->
+                content = {
+                    Box(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(colors.panel2),
+                    )
+                    items.forEach { item ->
+                        TabCell(item = item, active = item.id == selected) { onSelect(item.id) }
+                    }
+                },
+            ) { measurables, constraints ->
                 val width = constraints.maxWidth
                 val height = constraints.maxHeight
-                val dotPx = dot.roundToPx()
-                val dotNode = dotContent.first().measure(Constraints.fixed(dotPx, dotPx))
-                val tabsNode = tabsContent.first().measure(Constraints.fixed(width, height))
-                // 用精确的浮点槽宽再取整：整除会每格少掉不到 1px，到最后一格就偏出两三个像素，
-                // 选中圆跟上面的图标对不齐
-                val slot = width.toFloat() / items.size.coerceAtLeast(1)
+                val n = items.size.coerceAtLeast(1)
+                // 窄屏放不下 5×56dp 时格子等比收窄，圆盘跟着缩成正圆，绝不溢出壳子
+                val cellPx = minOf(dot.roundToPx(), width / n)
+                val step = if (n > 1) (width - cellPx).toFloat() / (n - 1) else 0f
+                val dotNode = measurables.first().measure(Constraints.fixed(cellPx, cellPx))
+                val cells = measurables.drop(1).map { it.measure(Constraints.fixed(cellPx, height)) }
                 layout(width, height) {
+                    // 先放圆盘再放 tab：Compose 按放置顺序定 z 序，后放的画在上面，
+                    // 图标和文字得压在圆盘之上
                     dotNode.place(
-                        x = ((slot - dotPx) / 2f + slot * slotPosition).roundToInt(),
-                        y = (height - dotPx) / 2,
+                        x = (slotPosition * step).roundToInt(),
+                        y = (height - cellPx) / 2,
                     )
-                    tabsNode.place(0, 0)
+                    cells.forEachIndexed { i, cell -> cell.place((i * step).roundToInt(), 0) }
                 }
             }
         }
@@ -1705,7 +1692,7 @@ private fun PotBottomBar(
 }
 
 @Composable
-private fun RowScope.TabCell(item: PotTab, active: Boolean, onClick: () -> Unit) {
+private fun TabCell(item: PotTab, active: Boolean, onClick: () -> Unit) {
     val colors = LocalPotColors.current
     // 选中：墨色图标 + 墨色标签；未选中：次级灰
     val tone by animateColorAsState(
@@ -1719,7 +1706,6 @@ private fun RowScope.TabCell(item: PotTab, active: Boolean, onClick: () -> Unit)
     val interaction = remember { MutableInteractionSource() }
     Column(
         modifier = Modifier
-            .weight(1f)
             .fillMaxHeight()
             .clip(PotBarShape)
             .clickable(
