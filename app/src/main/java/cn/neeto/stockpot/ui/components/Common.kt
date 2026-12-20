@@ -265,28 +265,21 @@ fun CategoryAvatar(
     size: Int = 38,
 ) {
     val colors = LocalPotColors.current
-    // 粉彩内容片（黄油 / 鼠尾草 / 薄雾三色循环），配同色系深字；不再临时算透明色
-    val chips = colors.chips
     val key = name.substringAfterLast('/').ifEmpty { name }
-    val chip = chips[(key.hashCode().let { if (it < 0) -it else it }) % chips.size]
-    val color = chip.second
     Box(
-        modifier = modifier
-            .size(size.dp)
-            .clip(RoundedCornerShape(PorcelainDeck.Radius.chip))
-            .background(chip.first),
+        modifier = modifier.size(size.dp),
         contentAlignment = Alignment.Center,
     ) {
         // 分类配了图标就画图标，同色系；没配就退回首字
         val iconKey = LocalCategoryIcons.current[name].orEmpty()
         if (categoryIcon(iconKey) != null) {
-            CategoryGlyph(iconKey, size = (size * 0.52f).dp, tint = color)
+            CategoryGlyph(iconKey, size = (size * 0.58f).dp, tint = colors.ink2)
         } else {
             Text(
                 text = key.take(1),
-                fontSize = (size * 0.42f).sp,
+                fontSize = (size * 0.44f).sp,
                 fontWeight = FontWeight.Medium,
-                color = color,
+                color = colors.ink2,
             )
         }
     }

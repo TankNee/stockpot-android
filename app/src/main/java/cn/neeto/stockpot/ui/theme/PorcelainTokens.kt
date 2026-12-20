@@ -124,27 +124,24 @@ object PorcelainDeck {
         val hairline = 0.5.dp
     }
 
-    /** 衬线：提问、标题、大数字。Android 用系统 Serif（中文落到宋体一系）。 */
-    val Serif: FontFamily = FontFamily.Serif
-
-    /** 无衬线：解释、数据、控件。 */
+    /** 全站统一无衬线：标题、正文、控件同一套系统字；金额另走 Barlow（见 MoneyStyle）。 */
     val Sans: FontFamily = FontFamily.SansSerif
 
     // ---------------- 字阶（对应 DESIGN.md typography） ----------------
 
     /** 屏幕标题 / 问候，最多两行。 */
     val Display = TextStyle(
-        fontFamily = Serif,
-        fontWeight = FontWeight.Medium,
-        fontSize = 36.sp,
-        lineHeight = 39.sp,
+        fontFamily = Sans,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 34.sp,
+        lineHeight = 38.sp,
         letterSpacing = (-0.9).sp,
     )
 
-    /** 统计数字（衬线、比例数字，不用等宽）。 */
+    /** 统计数字（金额调用点一律用 MoneyStyle / Barlow）。 */
     val Figure = TextStyle(
-        fontFamily = Serif,
-        fontWeight = FontWeight.Normal,
+        fontFamily = Sans,
+        fontWeight = FontWeight.Medium,
         fontSize = 52.sp,
         lineHeight = 52.sp,
         letterSpacing = (-1.2).sp,
@@ -152,27 +149,27 @@ object PorcelainDeck {
 
     /** 卡片上的问题 / 卡片标题。 */
     val Question = TextStyle(
-        fontFamily = Serif,
-        fontWeight = FontWeight.Medium,
-        fontSize = 25.sp,
-        lineHeight = 29.sp,
+        fontFamily = Sans,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 22.sp,
+        lineHeight = 26.sp,
         letterSpacing = (-0.4).sp,
     )
 
     /** 展开卡片、二级页大标题。 */
     val DetailQuestion = TextStyle(
-        fontFamily = Serif,
-        fontWeight = FontWeight.Medium,
-        fontSize = 32.sp,
-        lineHeight = 37.sp,
-        letterSpacing = (-0.7).sp,
+        fontFamily = Sans,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 22.sp,
+        lineHeight = 26.sp,
+        letterSpacing = (-0.4).sp,
     )
 
     /** 行标题。 */
     val RowTitle = TextStyle(
-        fontFamily = Serif,
+        fontFamily = Sans,
         fontWeight = FontWeight.Medium,
-        fontSize = 17.5.sp,
+        fontSize = 17.sp,
         lineHeight = 22.sp,
         letterSpacing = (-0.1).sp,
     )

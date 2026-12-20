@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.neeto.stockpot.core.data.Fmt
 import cn.neeto.stockpot.ui.theme.LocalPotColors
-import cn.neeto.stockpot.ui.theme.PorcelainDeck
+import cn.neeto.stockpot.ui.theme.MoneyStyle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -193,7 +193,8 @@ fun DrumBalance(
     val measurer = rememberTextMeasurer()
 
     val digitStyle: TextStyle = remember(fontSize) {
-        PorcelainDeck.Figure.copy(
+        // 金额统一 Barlow（跟列表里的金额同一个字形），不再用衬线大数字
+        MoneyStyle.copy(
             fontSize = fontSize,
             lineHeight = fontSize,
             fontWeight = FontWeight.Medium,

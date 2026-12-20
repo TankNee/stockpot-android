@@ -41,6 +41,7 @@ import cn.neeto.stockpot.ui.components.PotCard
 import cn.neeto.stockpot.ui.components.SectionTitle
 import cn.neeto.stockpot.ui.components.overlayBottomPadding
 import cn.neeto.stockpot.ui.theme.LocalPotColors
+import cn.neeto.stockpot.ui.theme.MoneyStyle
 import cn.neeto.stockpot.ui.theme.PorcelainDeck
 import java.util.Locale
 
@@ -138,12 +139,12 @@ fun ThemeScreen(
                     Spacer(Modifier.height(16.dp))
                     Text(
                         "¥ 4,286.50",
-                        style = PorcelainDeck.Figure.copy(fontSize = 34.sp, lineHeight = 38.sp),
+                        style = MoneyStyle.copy(fontSize = 34.sp, lineHeight = 38.sp, fontWeight = FontWeight.SemiBold),
                         color = colors.ink,
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "衬线说结论，无衬线补解释；数字在行内用等宽，大数字才用衬线。",
+                        "全站统一无衬线，标题正文同一套字；金额单独用 Barlow 等宽数字。",
                         style = PorcelainDeck.Meta.copy(fontSize = 13.sp),
                         color = colors.ink2,
                     )

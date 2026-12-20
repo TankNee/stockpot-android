@@ -1410,8 +1410,8 @@ private fun PotHeader(
     // 文字比高度退得早（1.2 倍速度归零）：高度还没压到裁字的程度它就已经淡没了，
     // 不会出现"半截字被裁掉一半"的突兀感。
     val textFade = (1f - hide * 1.2f).coerceIn(0f, 1f)
-    // 32sp 到 20sp：Porcelain Deck 的屏幕标题是衬线大字，收起之后仍保留衬线的书卷气
-    val titleSize = 32f + (20f - 32f) * c
+    // 24sp 到 16sp：收起来之后跟其他页面的小标题一个量级，不喧宾夺主
+    val titleSize = 24f + (16f - 24f) * c
     val markSize = (24f + (18f - 24f) * c).dp
     // 说明那行比标题退得稍快一点（1.6 倍进度归零），免得小字糊在中间半透明
     val noteAlpha = ((1f - c * 1.6f) * textFade).coerceIn(0f, 1f)
@@ -1449,14 +1449,13 @@ private fun PotHeader(
                 modifier = Modifier.weight(1f),
                 label = "headerTitle",
             ) { (text, mark) ->
-                    // 标题就是衬线大字本身，不再在前面挂图标（Porcelain Deck：衬线提问，无衬线解释）
+                    // 标题跟全站其他文字同一套无衬线，不再用衬线大字
                     Text(
                         text = text,
-                        fontFamily = cn.neeto.stockpot.ui.theme.PorcelainDeck.Serif,
                         fontSize = titleSize.sp,
-                        lineHeight = (titleSize * 1.16f).sp,
-                        fontWeight = FontWeight.Medium,
-                        letterSpacing = (-0.6f).sp,
+                        lineHeight = (titleSize * 1.28f).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.3f).sp,
                         color = colors.ink,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1594,13 +1593,16 @@ private fun PotBottomBar(
                 .padding(PotBarInset),
         ) {
             val slot = maxWidth / items.size
-            // 选中格：内嵌的瓷井色胶囊，不做彩色底
+            // 选中格：正圆（直径 = 胶囊内高 56dp），在槽位里水平居中。
+            // 之前是「槽宽 × 内高」的圆角块，槽比高宽一截，看着像被拍扁的胶囊。
+            val dot = PotBarHeight - PotBarInset * 2
             Box(
                 modifier = Modifier
-                    .offset { IntOffset((slot * slotPosition).roundToPx(), 0) }
-                    .width(slot)
-                    .fillMaxHeight()
-                    .clip(PotBarShape)
+                    .offset {
+                        IntOffset(((slot - dot) / 2 + slot * slotPosition).roundToPx(), 0)
+                    }
+                    .size(dot)
+                    .clip(CircleShape)
                     .background(colors.panel2),
             )
             Row(

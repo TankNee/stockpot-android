@@ -570,33 +570,73 @@ val MoneyStyle = TextStyle(
 )
 
 val PotTypography = Typography(
-    // 衬线负责「提问」：页面标题、卡片标题、表格大标题
-    displaySmall = PorcelainDeck.Display,
-    headlineMedium = PorcelainDeck.Question,
-    titleLarge = PorcelainDeck.DetailQuestion,
-    titleMedium = PorcelainDeck.RowTitle,
-    // 无衬线负责「解释」：正文、标签、数据
+    // 沿用重构前的那套无衬线字阶：大小、粗细、字距都不变，只有金额走 Barlow
+    displaySmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 34.sp,
+        lineHeight = 38.sp,
+        letterSpacing = (-0.9).sp,
+        fontFeatureSettings = "tnum",
+    ),
+    headlineMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 26.sp,
+        lineHeight = 30.sp,
+        letterSpacing = (-0.5).sp,
+    ),
+    titleLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 22.sp,
+        lineHeight = 26.sp,
+        letterSpacing = (-0.4).sp,
+    ),
+    titleMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 17.sp,
+        lineHeight = 24.sp,
+        letterSpacing = (-0.1).sp,
+    ),
     titleSmall = TextStyle(
-        fontFamily = PorcelainDeck.Sans,
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Medium,
         fontSize = 15.sp,
         lineHeight = 21.sp,
     ),
-    bodyLarge = PorcelainDeck.Body,
-    bodyMedium = PorcelainDeck.Body,
+    bodyLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Normal,
+        fontSize = 15.sp,
+        lineHeight = 22.sp,
+    ),
+    bodyMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Normal,
+        fontSize = 15.sp,
+        lineHeight = 20.sp,
+    ),
     bodySmall = TextStyle(
-        fontFamily = PorcelainDeck.Sans,
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
         fontSize = 13.sp,
         lineHeight = 19.sp,
     ),
-    labelMedium = PorcelainDeck.Section,
+    labelMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 13.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.1.sp,
+    ),
     labelSmall = TextStyle(
-        fontFamily = PorcelainDeck.Sans,
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 15.sp,
-        letterSpacing = 0.2.sp,
+        letterSpacing = 0.3.sp,
     ),
 )
 

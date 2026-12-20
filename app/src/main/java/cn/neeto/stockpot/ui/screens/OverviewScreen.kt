@@ -674,10 +674,10 @@ private fun HeroCard(
     PotCard(padding = PaddingValues(PorcelainDeck.Space.cardPadding)) {
         Text(label, style = PorcelainDeck.Section, color = colors.ink2)
         Spacer(Modifier.height(8.dp))
-        // 主数字用衬线 figure：这是整页的「结论」，字号跟着卡片宽度收一档
+        // 主数字直接走 MoneyStyle（Barlow）：金额只用这一套字，不用衬线
         Text(
             text = Fmt.yuan(expense),
-            style = PorcelainDeck.Figure.copy(fontSize = 36.sp, lineHeight = 40.sp, letterSpacing = (-0.8).sp),
+            style = MoneyStyle.copy(fontSize = 36.sp, lineHeight = 40.sp, fontWeight = FontWeight.SemiBold),
             color = colors.ink,
             maxLines = 1,
             modifier = Modifier.fillMaxWidth(),

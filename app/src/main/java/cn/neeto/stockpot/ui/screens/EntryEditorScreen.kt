@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -94,6 +95,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.neeto.stockpot.core.data.EntryInput
@@ -354,7 +356,8 @@ fun EntryEditorScreen(
             modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
             contentPadding = PaddingValues(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            // 顶对齐：每格自己带 4dp 上边距，搜索圆钮这样才能和分类圆片齐平（之前居中偏下）
+            verticalAlignment = Alignment.Top,
         ) {
             if (tree.isEmpty()) {
                 item(key = "empty") {
@@ -384,10 +387,15 @@ fun EntryEditorScreen(
                 )
             }
             item(key = "search") {
-                Box(Modifier.padding(start = 2.dp)) {
+                // 跟分类圆片同尺寸（50dp）的圆钮，装进同样的 62dp 格子里，圆心和分类图标一条线
+                Box(
+                    modifier = Modifier.width(62.dp).padding(top = 4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
                     EditorRoundButton(
                         icon = Icons.Outlined.Search,
                         hint = "搜索或新建分类",
+                        size = 50.dp,
                         onClick = { showCategoryPicker = true },
                     )
                 }
@@ -797,18 +805,19 @@ fun EntryEditorScreen(
     }
 }
 
-/** 顶部圆钮：关闭、返回、搜索共用，白底发丝线圆片，和顶栏其他页一致。 */
+/** 圆钮：关闭、返回、搜索共用，白底发丝线圆片；搜索那颗跟分类圆片一样大（50dp）。 */
 @Composable
 private fun EditorRoundButton(
     icon: ImageVector,
     hint: String,
     onClick: () -> Unit,
+    size: Dp = 38.dp,
 ) {
     val colors = LocalPotColors.current
     val haptics = rememberHaptics()
     Box(
         modifier = Modifier
-            .size(38.dp)
+            .size(size)
             .clip(CircleShape)
             .background(colors.panel)
             .border(0.5.dp, colors.lineStrong, CircleShape)
@@ -818,7 +827,12 @@ private fun EditorRoundButton(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = hint, tint = colors.ink2, modifier = Modifier.size(18.dp))
+        Icon(
+            icon,
+            contentDescription = hint,
+            tint = colors.ink2,
+            modifier = Modifier.size(size * 0.46f),
+        )
     }
 }
 
@@ -833,8 +847,11 @@ private fun RootCategoryItem(
     Column(
         modifier = Modifier
             .width(62.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .clickable { onClick() }
+            // 点下去只给震动反馈，不铺一层灰色水波遮罩（会像个莫名其妙的圆角方块）
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { onClick() }
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -1930,8 +1947,11 @@ private fun CategoryTile(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable {
+            // 同样不要水波遮罩：选中靠图标片变墨黑就够了
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) {
                 haptics(Haptic.Tap)
                 onClick()
             }

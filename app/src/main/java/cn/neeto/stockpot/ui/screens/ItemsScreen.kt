@@ -124,7 +124,7 @@ internal fun ItemsContent(
                         Spacer(Modifier.height(6.dp))
                         Text(
                             text = "${Fmt.yuan(daily, signed = false)}/天",
-                            style = PorcelainDeck.Figure.copy(fontSize = 32.sp, lineHeight = 36.sp, letterSpacing = (-0.8).sp),
+                            style = MoneyStyle.copy(fontSize = 32.sp, lineHeight = 36.sp, fontWeight = FontWeight.SemiBold),
                             color = colors.ink,
                             maxLines = 1,
                         )
@@ -413,7 +413,6 @@ internal fun ItemPhoto(name: String, fallback: String, modifier: Modifier = Modi
             ) {
                 Text(
                     "物",
-                    fontFamily = PorcelainDeck.Serif,
                     fontSize = 17.sp,
                     color = LocalPotColors.current.ink3,
                 )
