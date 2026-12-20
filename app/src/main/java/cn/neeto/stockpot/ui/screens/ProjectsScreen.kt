@@ -65,6 +65,7 @@ import cn.neeto.stockpot.core.model.Kind
 import cn.neeto.stockpot.core.model.Ledger
 import cn.neeto.stockpot.core.model.Project
 import cn.neeto.stockpot.ui.components.CategoryAvatar
+import cn.neeto.stockpot.ui.components.potCard
 import cn.neeto.stockpot.ui.components.CategoryGlyph
 import cn.neeto.stockpot.ui.components.CategoryIconGrid
 import cn.neeto.stockpot.ui.components.DEFAULT_PROJECT_ICON
@@ -403,8 +404,7 @@ fun ProjectDetailScreen(
                 items(rows, key = { it.id }) { entry ->
                     Box(
                         Modifier
-                            .clip(PotCardShape)
-                            .background(colors.panel),
+                            .potCard(),
                     ) {
                         EntryRow(entry = entry, onClick = { onOpenEntry(entry) })
                     }

@@ -72,6 +72,7 @@ import cn.neeto.stockpot.core.stock.QuoteClient
 import cn.neeto.stockpot.core.stock.StockSearchHit
 import kotlinx.coroutines.delay
 import cn.neeto.stockpot.ui.components.PotPillButton
+import cn.neeto.stockpot.ui.components.potCard
 import cn.neeto.stockpot.ui.components.PillTone
 import cn.neeto.stockpot.ui.components.EmptyState
 import cn.neeto.stockpot.ui.components.Hairline
@@ -565,8 +566,7 @@ fun StockAccountScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(PotCardShape)
-                            .background(colors.panel)
+                            .potCard()
                             .combinedClickable(
                                 onClick = { onOpenStock(line.stock.id) },
                                 onLongClick = {

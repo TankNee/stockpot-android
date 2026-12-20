@@ -58,7 +58,7 @@ fun UpdateSheet(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = "新版本 ${release.versionName}",
+                    text = "新版本 ${release.versionName}${if (release.channel == "beta") " · 尝鲜版" else ""}",
                     style = MaterialTheme.typography.titleLarge,
                     color = colors.ink,
                 )

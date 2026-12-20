@@ -72,6 +72,7 @@ import cn.neeto.stockpot.core.model.Kind
 import cn.neeto.stockpot.core.model.Ledger
 import androidx.compose.material.icons.outlined.RestartAlt
 import cn.neeto.stockpot.ui.components.PotPillButton
+import cn.neeto.stockpot.ui.components.potCard
 import cn.neeto.stockpot.ui.components.PillTone
 import cn.neeto.stockpot.ui.components.Chip
 import cn.neeto.stockpot.ui.components.DayHeader
@@ -916,8 +917,7 @@ private fun DayCard(
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             // 先 clip 再铺底色：点了之后的水波纹也被圆角收住，不会溢出到块外面
-            .clip(PotCardShape)
-            .background(colors.panel),
+            .potCard(),
     ) {
         entries.forEachIndexed { index, entry ->
             if (index > 0) {
@@ -942,8 +942,7 @@ private fun SingleEntryCard(content: @Composable () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 3.dp)
-            .clip(PotCardShape)
-            .background(colors.panel),
+            .potCard(),
     ) {
         content()
     }

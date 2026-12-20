@@ -147,6 +147,16 @@ class ApiClientTest {
     }
 
     @Test
+    fun `尝鲜通道查版本带上 channel 参数`() = runBlocking {
+        ok("""{"channel":"beta","latest":null,"hasUpdate":false}""")
+
+        ApiClient().latestRelease(base, 27, "beta")
+
+        val recorded = server.takeRequest()
+        assertEquals("/api/v1/app/latest?versionCode=27&channel=beta", recorded.path)
+    }
+
+    @Test
     fun `版本检查读得出下载地址和 sha256`() = runBlocking {
         ok(
             """{"latest":{"id":"rel_1","versionCode":28,"versionName":"0.12.0","notes":"管","force":true,""" +

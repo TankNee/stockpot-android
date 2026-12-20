@@ -385,7 +385,35 @@ fun SettingsScreen(
                     },
                     onOpen = { updateSheet = true },
                 )
+                Spacer(Modifier.height(12.dp))
+                Hairline()
+                Spacer(Modifier.height(12.dp))
+                // 更新通道：正式版只收 stable，尝鲜版多看 beta 分支投的包（会先拿到新界面）。
+                // 文字和切换器上下排：并排时 Segmented 里的 weight 会把整行宽度占满，左边字被挤成一条竖线。
+                Text(
+                    "更新通道",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.ink,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    if (prefs.updateChannel == "beta") {
+                        "尝鲜版：新界面先给你，可能还不够稳"
+                    } else {
+                        "正式版：只收稳定版本"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.ink3,
+                    lineHeight = 17.sp,
+                )
                 Spacer(Modifier.height(8.dp))
+                Segmented(
+                    options = listOf("stable" to "正式版", "beta" to "尝鲜"),
+                    selected = prefs.updateChannel,
+                    onSelect = { vm.setUpdateChannel(it) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
                 Text(
                     "本地优先：账本以一份可读 JSON 存在应用的私有目录里，写入时先写临时文件再原子替换，并保留一份滚动备份。登录是可选项——不登录，账本就一直只在这台手机上。",
                     style = MaterialTheme.typography.bodySmall,
@@ -438,15 +466,14 @@ private fun AccountEntry(
     onOpen: () -> Unit,
 ) {
     val colors = LocalPotColors.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(PotCardShape)
-            .background(colors.panel)
-            .clickable { onOpen() }
-            .padding(horizontal = 16.dp, vertical = 15.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    PotCard(
+        onClick = onOpen,
+        padding = PaddingValues(horizontal = 16.dp, vertical = 15.dp),
     ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
         if (cloud.signedIn) {
             Avatar(bitmap = avatar, initial = cloud.account.initial, size = 46.dp)
         } else {
@@ -504,6 +531,7 @@ private fun AccountEntry(
             tint = colors.ink3,
             modifier = Modifier.size(18.dp),
         )
+    }
     }
 }
 
@@ -608,7 +636,8 @@ private fun UpdateSection(
                         "新版本 ${release?.versionName.orEmpty()} 下载中 ${(update.progress * 100).toInt()}%"
                     update.phase == Updater.Phase.DOWNLOADED -> "新版本已下好，点一下就能装"
                     failed -> update.error ?: "检查更新失败"
-                    release != null -> "有新版本 ${release.versionName} · ${updateSizeText(release.size)}"
+                    release != null ->
+                        "有新版本 ${release.versionName}${if (release.channel == "beta") " 尝鲜版" else ""} · ${updateSizeText(release.size)}"
                     update.error != null -> update.error.orEmpty()
                     update.checkedAt.isNotBlank() -> "已是最新 · ${syncTimeText(update.checkedAt)}查过"
                     else -> "还没有检查过"

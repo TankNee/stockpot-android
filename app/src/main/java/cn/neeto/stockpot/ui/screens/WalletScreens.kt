@@ -56,6 +56,7 @@ import cn.neeto.stockpot.core.model.BalanceChange
 import cn.neeto.stockpot.core.model.Ledger
 import cn.neeto.stockpot.core.model.Wallet
 import cn.neeto.stockpot.ui.components.PotPillButton
+import cn.neeto.stockpot.ui.components.potCard
 import cn.neeto.stockpot.ui.components.PillTone
 import cn.neeto.stockpot.ui.components.Hairline
 import cn.neeto.stockpot.ui.components.Haptic
@@ -248,8 +249,7 @@ fun WalletKindScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(PotCardShape)
-                        .background(colors.panel)
+                        .potCard()
                         .clickable { customOpen = true }
                         .padding(horizontal = 14.dp, vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,

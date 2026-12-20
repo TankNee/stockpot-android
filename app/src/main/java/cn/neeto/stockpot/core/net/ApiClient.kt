@@ -135,6 +135,8 @@ sealed interface ChatPushResult {
 @Serializable
 data class AppRelease(
     val id: String = "",
+    /** stable 正式版 / beta 尝鲜通道 */
+    val channel: String = "stable",
     val versionCode: Int = 0,
     val versionName: String = "",
     val notes: String = "",
@@ -332,9 +334,20 @@ class ApiClient(
 
     /* ------------------------------ 版本 ------------------------------ */
 
-    /** 查最新版本。不需要登录：没账号的人也该能升级。 */
-    suspend fun latestRelease(base: String, versionCode: Int): LatestRelease =
-        call(base, "/api/v1/app/latest?versionCode=$versionCode", null, null)
+    /**
+     * 查最新版本。不需要登录：没账号的人也该能升级。
+     *
+     * 只有 beta 通道才多带一个 channel 参数：stable 不带，老服务器也认，
+     * 而且服务端默认就是 stable，正式版用户永远不会被 beta 包推到。
+     */
+    suspend fun latestRelease(base: String, versionCode: Int, channel: String = "stable"): LatestRelease {
+        val query = if (channel == "beta") {
+            "/api/v1/app/latest?versionCode=$versionCode&channel=beta"
+        } else {
+            "/api/v1/app/latest?versionCode=$versionCode"
+        }
+        return call(base, query, null, null)
+    }
 
     /**
      * 把安装包下到 [target]，顺手算 sha256 给调用方校验。

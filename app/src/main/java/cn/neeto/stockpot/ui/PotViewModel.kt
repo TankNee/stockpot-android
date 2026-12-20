@@ -242,6 +242,12 @@ class PotViewModel(app: Application) : AndroidViewModel(app) {
     /** 设置页点「检查更新」是 manual：失败要说出来；开机那次是静默的。 */
     fun checkUpdate(manual: Boolean = false) = updater.check(silent = !manual)
 
+    /** 换更新通道后立刻按新通道查一次，不用再手动点「检查更新」 */
+    fun setUpdateChannel(id: String) {
+        settings.setUpdateChannel(id)
+        updater.check(silent = true)
+    }
+
     fun downloadUpdate() = updater.download()
 
     /** 返回 false 表示没拉起安装器（系统不让装未知来源，或者包不在了）。 */

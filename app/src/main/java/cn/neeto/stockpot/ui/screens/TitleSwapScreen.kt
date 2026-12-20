@@ -55,6 +55,7 @@ import cn.neeto.stockpot.core.data.SwapRule
 import cn.neeto.stockpot.core.data.TitleSwap
 import cn.neeto.stockpot.core.model.Ledger
 import cn.neeto.stockpot.ui.components.Amount
+import cn.neeto.stockpot.ui.components.potCard
 import cn.neeto.stockpot.ui.components.EmptyState
 import cn.neeto.stockpot.ui.components.Hairline
 import cn.neeto.stockpot.ui.components.Haptic
@@ -507,8 +508,7 @@ private fun SwapRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(PotCardShape)
-            .background(colors.panel)
+            .potCard()
             .clickable { onToggle() }
             .padding(start = 12.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,

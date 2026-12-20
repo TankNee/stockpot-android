@@ -52,6 +52,7 @@ import cn.neeto.stockpot.core.model.Kind
 import cn.neeto.stockpot.core.model.Ledger
 import cn.neeto.stockpot.core.model.Source
 import cn.neeto.stockpot.ui.components.Amount
+import cn.neeto.stockpot.ui.components.potCard
 import cn.neeto.stockpot.ui.components.CategoryAvatar
 import cn.neeto.stockpot.ui.components.Chip
 import cn.neeto.stockpot.ui.components.EmptyState
@@ -279,8 +280,7 @@ private fun CurrentCard(entry: Entry, isExpense: Boolean) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(PotCardShape)
-            .background(colors.panel)
+            .potCard()
             .padding(horizontal = 14.dp, vertical = 11.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

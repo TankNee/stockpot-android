@@ -79,7 +79,11 @@ class Updater(
         job = scope.launch {
             _state.update { it.copy(phase = Phase.CHECKING, error = null, needPermission = false) }
             try {
-                val response = api.latestRelease(settings.serverUrl, BuildConfig.VERSION_CODE)
+                val response = api.latestRelease(
+                    settings.serverUrl,
+                    BuildConfig.VERSION_CODE,
+                    settings.state.value.updateChannel,
+                )
                 val release = response.latest
                 val newer = release != null && release.versionCode > BuildConfig.VERSION_CODE
                 if (!newer) {

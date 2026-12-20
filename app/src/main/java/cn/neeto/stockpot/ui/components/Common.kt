@@ -47,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -77,6 +78,27 @@ import cn.neeto.stockpot.ui.theme.PotCardShape
 fun overlayBottomPadding(extra: Dp = 0.dp): Dp =
     WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 20.dp + extra
 
+/**
+ * 一张「瓷白卡」的底：白面 / 深色面 + 0.5dp 发丝线 + 很淡的投影 + 26 圆角。
+ *
+ * 自己手写卡片形状的地方（日期分块、持仓行……）都套这个，别各写各的留白和描边。
+ */
+@Composable
+fun Modifier.potCard(shape: Shape = PotCardShape): Modifier {
+    val colors = LocalPotColors.current
+    return this
+        .shadow(
+            elevation = 5.dp,
+            shape = shape,
+            clip = false,
+            ambientColor = colors.cardShadow,
+            spotColor = colors.cardShadow,
+        )
+        .clip(shape)
+        .background(colors.panel, shape)
+        .border(PorcelainDeck.Size.hairline, colors.lineStrong, shape)
+}
+
 @Composable
 fun PotCard(
     modifier: Modifier = Modifier,
@@ -86,26 +108,11 @@ fun PotCard(
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
     val colors = LocalPotColors.current
-    val shape = PotCardShape
-    // Porcelain Deck 的卡片：白面 + 0.5dp 发丝线 + 几乎看不见的投影（读作「浮起」而不是「厚度」）
+    // Porcelain Deck 的卡片：白面 + 0.5dp 发丝线 + 几乎看不见的投影（读作「浮起」而不是「厚度」）。
+    // 投影每张卡都有，不只是可点的——参考图里并排几张卡，只给其中一张投影会像没对齐的贴纸。
     val base = modifier
         .fillMaxWidth()
-        .then(
-            if (onClick != null) {
-                Modifier.shadow(
-                    elevation = 5.dp,
-                    shape = shape,
-                    clip = false,
-                    ambientColor = colors.cardShadow,
-                    spotColor = colors.cardShadow,
-                )
-            } else {
-                Modifier
-            },
-        )
-        .clip(shape)
-        .background(colors.panel, shape)
-        .border(PorcelainDeck.Size.hairline, colors.lineStrong, shape)
+        .potCard()
         .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
         .padding(padding)
     Column(modifier = base, content = content)
@@ -266,7 +273,7 @@ fun CategoryAvatar(
     Box(
         modifier = modifier
             .size(size.dp)
-            .clip(RoundedCornerShape((size / 4).dp))
+            .clip(RoundedCornerShape(PorcelainDeck.Radius.chip))
             .background(chip.first),
         contentAlignment = Alignment.Center,
     ) {
@@ -921,13 +928,14 @@ fun PrimaryButton(
     // 实黑胶囊：Porcelain Deck 里唯一的「确定要做」按钮
     Row(
         modifier = modifier
+            .height(PorcelainDeck.Size.pillHeight)
             .clip(shape)
             .background(if (enabled) colors.ink else colors.panel2)
             .clickable(enabled = enabled) {
                 haptics(Haptic.Confirm)
                 onClick()
             }
-            .padding(horizontal = 22.dp, vertical = 15.dp),
+            .padding(horizontal = 22.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
@@ -960,6 +968,7 @@ fun GhostButton(
     val shape = RoundedCornerShape(50)
     Row(
         modifier = Modifier
+            .height(PorcelainDeck.Size.pillHeight)
             .clip(shape)
             .background(colors.panel)
             .border(PorcelainDeck.Size.hairline, colors.lineStrong, shape)
@@ -967,7 +976,7 @@ fun GhostButton(
                 haptics(Haptic.Tap)
                 onClick()
             }
-            .padding(horizontal = 22.dp, vertical = 15.dp),
+            .padding(horizontal = 22.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {

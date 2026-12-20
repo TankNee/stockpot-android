@@ -47,6 +47,11 @@ data class AppSettings(
      * 聊天记录比账本更私密，所以单独给一个开关（默认开，登录后才起作用）。
      */
     val aiChatSync: Boolean = true,
+    /**
+     * 应用更新走哪条道：stable 正式版（默认）/ beta 尝鲜版。
+     * 尝鲜版会先收到新界面（比如 ui-refactor 分支），可能不够稳；切回正式版就不再收 beta 包。
+     */
+    val updateChannel: String = "stable",
 ) {
     companion object {
         val DEFAULT_SERVER: String = BuildConfig.DEFAULT_SERVER
@@ -74,6 +79,7 @@ class SettingsStore(context: Context) {
             itemCountInAssets = prefs.getBoolean("itemCountInAssets", false),
             itemCutoutMode = prefs.getString("itemCutoutMode", "cloud") ?: "cloud",
             aiChatSync = prefs.getBoolean("aiChatSync", true),
+            updateChannel = if (prefs.getString("updateChannel", "stable") == "beta") "beta" else "stable",
         ),
     )
     val state: StateFlow<AppSettings> = _state.asStateFlow()
@@ -154,6 +160,13 @@ class SettingsStore(context: Context) {
     fun setAiChatSync(on: Boolean) {
         prefs.edit().putBoolean("aiChatSync", on).apply()
         _state.value = _state.value.copy(aiChatSync = on)
+    }
+
+    /** stable 正式版 / beta 尝鲜版。只认这两个值，传错了一律当正式版 */
+    fun setUpdateChannel(id: String) {
+        val clean = if (id == "beta") "beta" else "stable"
+        prefs.edit().putString("updateChannel", clean).apply()
+        _state.value = _state.value.copy(updateChannel = clean)
     }
 
     /** local 本机算 / cloud 走自己的服务器勾主体 */
