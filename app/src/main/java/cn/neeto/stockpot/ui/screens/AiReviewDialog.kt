@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -134,7 +134,8 @@ fun AiReviewOverlay(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(edits, key = { it.id }) { edit ->
+                    // key 带上位置：万一某份老存档里还有重复 id，也不能把整页崩掉
+                    itemsIndexed(edits, key = { index, edit -> "${edit.id}@$index" }) { _, edit ->
                         EditCard(
                             ledger = ledger,
                             edit = edit,
@@ -320,7 +321,7 @@ private fun EditFieldsSheet(
                 .height(380.dp),
         ) {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(specs, key = { it.key }) { spec ->
+                itemsIndexed(specs, key = { _, spec -> spec.key }) { _, spec ->
                     when {
                         // 这四个字段一律走选择器，不给人打字的机会
                         spec.key in setOf("date", "category", "account", "project") -> PickerField(

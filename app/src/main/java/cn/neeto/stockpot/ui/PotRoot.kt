@@ -1525,6 +1525,15 @@ private fun HeaderAction(
 private val PotBarHeight = 64.dp
 private val PotBarInset = 4.dp
 
+/**
+ * 胶囊两端的左右留白（上下仍是 PotBarInset）。
+ *
+ * 选中的圆盘（56dp）比图标和文字都大一圈：只按 4dp 的内边距排，圆盘落在第一格或
+ * 最后一格时几乎贴着圆角边，另一头却是一枚小图标，一眼看过去整条底栏像往那头偏了。
+ * 两头各多留 8dp，圆盘和图标都离边有口气，五个格子在胶囊里也是居中的。
+ */
+private val PotBarEndInset = 12.dp
+
 /** 胶囊与加号之间的间距。 */
 private val PotBarAddGap = 10.dp
 
@@ -1616,7 +1625,7 @@ private fun PotBottomBar(
                     shape = PotBarShape,
                 )
                 .clip(PotBarShape)
-                .padding(PotBarInset),
+                .padding(horizontal = PotBarEndInset, vertical = PotBarInset),
         ) {
             // 选中格：正圆（直径 = 胶囊内高 56dp），在槽位里水平居中。
             // 位置在测量阶段按当前内宽算：宽度动画期间每帧跟着走，但不重组里面那排 tab。
@@ -1647,10 +1656,12 @@ private fun PotBottomBar(
                 val dotPx = dot.roundToPx()
                 val dotNode = dotContent.first().measure(Constraints.fixed(dotPx, dotPx))
                 val tabsNode = tabsContent.first().measure(Constraints.fixed(width, height))
-                val slotPx = width / items.size.coerceAtLeast(1)
+                // 用精确的浮点槽宽再取整：整除会每格少掉不到 1px，到最后一格就偏出两三个像素，
+                // 选中圆跟上面的图标对不齐
+                val slot = width.toFloat() / items.size.coerceAtLeast(1)
                 layout(width, height) {
                     dotNode.place(
-                        x = ((slotPx - dotPx) / 2f + slotPx * slotPosition).roundToInt(),
+                        x = ((slot - dotPx) / 2f + slot * slotPosition).roundToInt(),
                         y = (height - dotPx) / 2,
                     )
                     tabsNode.place(0, 0)

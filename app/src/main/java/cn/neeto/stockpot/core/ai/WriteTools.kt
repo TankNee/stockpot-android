@@ -11,7 +11,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 能改账本的那一组工具。
@@ -24,8 +23,6 @@ import java.util.concurrent.atomic.AtomicLong
  */
 object WriteTools {
 
-    private val ids = AtomicLong(System.currentTimeMillis())
-
     fun all(ctx: ToolContext): List<AiTool> = listOf(
         addEntry(), updateEntry(), deleteEntry(),
         assignProject(), setEntryFlags(), recategorize(),
@@ -35,8 +32,6 @@ object WriteTools {
         addRule(), updateRule(), deleteRule(),
         linkRefund(), unlinkRefund(),
     )
-
-    private fun nextId(prefix: String) = "${prefix}_${ids.incrementAndGet()}"
 
     private fun stage(
         ctx: ToolContext,
@@ -48,7 +43,7 @@ object WriteTools {
     ): ToolResult {
         val sink = ctx.stage ?: return ToolResult.Fail("这个版本还不能改账本")
         val edit = AiEdit(
-            id = nextId("edit"),
+            id = AiEditIds.next(),
             action = action,
             entity = entity,
             title = title,

@@ -49,6 +49,20 @@ data class AiEdit(
     }
 }
 
+/**
+ * 待确认改动的 id 发号器。
+ *
+ * 以前 WriteTools 和 ItemTools 各养一个 `AtomicLong(System.currentTimeMillis())`：
+ * 两处都在打开 AI 页时同一毫秒里初始化，第一条改动的 id 就撞成同一个
+ * `edit_<毫秒>`。确认页的 LazyColumn 拿 id 当 key，一撞直接崩。
+ * 现在只有这一个发号器；老版本留在 pending.json 里的重复 id 由引擎加载时补新号。
+ */
+object AiEditIds {
+    private val seq = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+
+    fun next(): String = "edit_${seq.incrementAndGet()}"
+}
+
 /** 实体类型与可编辑字段的说明书，确认页照着它画输入框 */
 data class FieldSpec(val key: String, val label: String, val hint: String = "")
 
@@ -120,6 +134,26 @@ object AiEdits {
         ENTITY_REFUND -> emptyList()
 
         else -> emptyList()
+    }
+
+    /**
+     * 给撞号的改动补新号。
+     *
+     * 老版本 WriteTools / ItemTools 各养一个发号器，同一毫秒初始化时第一条改动的 id
+     * 会一模一样；确认页拿 id 当 LazyColumn 的 key，一撞就整页闪退。读盘和入箱时都用它
+     * 过一遍：先到的保留，后来的换新号。
+     */
+    fun withUniqueIds(edits: List<AiEdit>, nextId: () -> String = AiEditIds::next): List<AiEdit> {
+        val seen = mutableSetOf<String>()
+        return edits.map { edit ->
+            if (seen.add(edit.id)) {
+                edit
+            } else {
+                var id = nextId()
+                while (!seen.add(id)) id = nextId()
+                edit.copy(id = id)
+            }
+        }
     }
 
     fun entityLabel(entity: String): String = when (entity) {

@@ -9,7 +9,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 物品（实物资产）的工具。
@@ -22,8 +21,6 @@ import java.util.concurrent.atomic.AtomicLong
  */
 object ItemTools {
 
-    private val ids = AtomicLong(System.currentTimeMillis())
-
     fun all(ctx: ToolContext): List<AiTool> = listOf(
         listItems(ctx),
         itemDetail(ctx),
@@ -31,8 +28,6 @@ object ItemTools {
         updateItem(ctx),
         deleteItem(ctx),
     )
-
-    private fun nextId(prefix: String) = "${prefix}_${ids.incrementAndGet()}"
 
     /* ------------------------------ 读 ------------------------------ */
 
@@ -284,7 +279,7 @@ object ItemTools {
     ): ToolResult {
         val sink = ctx.stage ?: return ToolResult.Fail("这个版本还不能改物品")
         val edit = AiEdit(
-            id = nextId("edit"),
+            id = AiEditIds.next(),
             action = action,
             entity = AiEdits.ENTITY_ITEM,
             title = title,

@@ -6,7 +6,7 @@
 
 ![Stockpot Mobile in light mode](docs/shots/hero.jpg)
 
-![version](https://img.shields.io/badge/version-0.19.51-111111) ![platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white) ![kotlin](https://img.shields.io/badge/Kotlin-2.1-7F52FF?logo=kotlin&logoColor=white) ![compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white) ![local-first](https://img.shields.io/badge/local--first-SQLite-D9714E)
+![version](https://img.shields.io/badge/version-0.19.52-111111) ![platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white) ![kotlin](https://img.shields.io/badge/Kotlin-2.1-7F52FF?logo=kotlin&logoColor=white) ![compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white) ![local-first](https://img.shields.io/badge/local--first-SQLite-D9714E)
 
 Stockpot Mobile is the Android companion to the desktop ledger [Stockpot](../stockpot). No account is required: your ledger lives in a private SQLite database on the device and never leaves the phone unless you sign in. Signing in is **optional** — it syncs the whole ledger to your own (or the default) server ([stockpot-server](../stockpot-server)). Market quotes and FX rates come from read-only public APIs and need no account either.
 

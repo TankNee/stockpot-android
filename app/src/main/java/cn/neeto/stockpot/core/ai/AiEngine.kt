@@ -210,7 +210,8 @@ class AiEngine(
             val staged = withContext(Dispatchers.IO) { chatStore.loadPending() }
             if (staged.isNotEmpty()) {
                 pending.clear()
-                pending += staged
+                // 老版本两个工具各发各的号，同毫秒初始化会撞 id；读盘时补号，顺手把文件改干净
+                pending += AiEdits.withUniqueIds(staged)
                 pushPending()
             }
             _state.value = _state.value.copy(loaded = true)
@@ -427,7 +428,8 @@ class AiEngine(
                 it.fields == edit.fields
         }
         if (duplicate != null) return
-        pending += edit
+        // id 是确认页列表的 key，也是「改一下 / 不要这处」的定位：绝不能和箱子里已有的重复
+        pending += AiEdits.withUniqueIds(pending + edit).last()
         pushPending()
         // 待确认箱里的东西也算「过程」，落一次盘，切走再回来还在
         persist()

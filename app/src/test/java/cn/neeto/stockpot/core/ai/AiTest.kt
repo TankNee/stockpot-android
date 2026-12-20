@@ -525,4 +525,22 @@ class AiTest {
         assertTrue(!text.contains("alert"))
         assertTrue(!text.contains("color:red"))
     }
+
+    /* ------------------------------ 待确认箱 ------------------------------ */
+
+    @Test
+    fun `撞了 id 的待确认改动读回来会补新号，内容不动`() {
+        // 0.19.51 及以前 WriteTools 和 ItemTools 各发各的号：同毫秒加载时一条账目和一件物品
+        // 都叫 edit_<同一个数>，确认页 LazyColumn key 重复直接闪退。0.19.52 起读盘时补号
+        val a = AiEdit("edit_1", AiEdit.ACTION_ADD, AiEdits.ENTITY_ENTRY, "记一笔", mapOf("amount" to "418.33"))
+        val b = AiEdit("edit_1", AiEdit.ACTION_ADD, AiEdits.ENTITY_ITEM, "加一件物品", mapOf("name" to "吸尘器"))
+        val c = AiEdit("edit_2", AiEdit.ACTION_ADD, AiEdits.ENTITY_ENTRY, "记一笔", mapOf("amount" to "12"))
+        var n = 100
+        val fixed = AiEdits.withUniqueIds(listOf(a, b, c)) { "edit_n${n++}" }
+
+        assertEquals(listOf("edit_1", "edit_n100", "edit_2"), fixed.map { it.id })
+        assertEquals(a, fixed[0])
+        assertEquals(b.copy(id = "edit_n100"), fixed[1])
+        assertEquals(c, fixed[2])
+    }
 }
