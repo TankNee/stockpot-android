@@ -2,7 +2,7 @@
 
 **A private ledger that lives in your pocket — local-first, self-hostable sync, built with Jetpack Compose.**
 
-[简体中文](README.md) · [English](README_EN.md) · [Landing Page](https://api.stockpot.neeto.cn/)
+[简体中文](README.md) · [English](README_EN.md) · [Landing Page](https://stockpot.neeto.cn/)
 
 ![Stockpot Mobile in light mode](docs/shots/hero.jpg)
 
