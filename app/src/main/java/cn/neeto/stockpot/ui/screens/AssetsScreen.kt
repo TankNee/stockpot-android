@@ -534,7 +534,7 @@ internal fun PaneSwitch(pane: String, onSelect: (String) -> Unit) {
                         if (!active) haptics(Haptic.Tap)
                         onSelect(value)
                     }
-                    .padding(horizontal = 11.dp, vertical = 6.dp),
+                    .padding(horizontal = 11.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
@@ -547,6 +547,7 @@ internal fun PaneSwitch(pane: String, onSelect: (String) -> Unit) {
                 Text(
                     label,
                     fontSize = 12.sp,
+                    lineHeight = 15.sp,
                     color = if (active) colors.onBrand else colors.ink2,
                     fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
                     maxLines = 1,

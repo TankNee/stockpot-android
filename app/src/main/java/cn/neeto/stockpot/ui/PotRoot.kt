@@ -1360,8 +1360,8 @@ private fun deletePrompt(entry: Entry): String {
 /** 大标题状态：标题 + 一行说明，给页面本身留的位置也就这么多。 */
 private val HeaderExpandedHeight = 70.dp
 
-/** 收起后只剩一行小标题，跟系统顶栏一个高度感。 */
-private val HeaderCollapsedHeight = 38.dp
+/** 收起后只剩一行小标题，跟系统顶栏一个高度感；留足 34dp 内容高，右上角的「资金 / 物品」切换不会被裁字。 */
+private val HeaderCollapsedHeight = 42.dp
 
 /** 手指在列表上滑这么多，标题从大收到小。拉长一点，中间那些中间态才看得见。 */
 private val HeaderCollapseDistance = 118.dp
