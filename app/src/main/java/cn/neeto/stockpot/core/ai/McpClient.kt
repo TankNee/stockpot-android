@@ -36,6 +36,7 @@ class McpClient(private val server: McpServer) {
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
+        .addInterceptor(cn.neeto.stockpot.core.telemetry.Telemetry.apiInterceptor)
         .build()
 
     private val ids = AtomicInteger(1)

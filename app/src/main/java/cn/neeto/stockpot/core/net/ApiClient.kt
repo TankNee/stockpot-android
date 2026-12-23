@@ -164,6 +164,8 @@ class ApiClient(
         // 几万条流水的账本可能有几 MB，写超时给宽一点
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
+        // 接口埋点：只记一次内存计数，每个请求几乎零开销
+        .addInterceptor(cn.neeto.stockpot.core.telemetry.Telemetry.apiInterceptor)
         .build()
 
     suspend fun login(base: String, email: String, password: String): AuthResponse = call(

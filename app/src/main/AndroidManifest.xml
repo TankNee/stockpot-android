@@ -25,6 +25,20 @@
         android:enableOnBackInvokedCallback="true">
 
         <!--
+            埋点 SDK（Mixpanel）：崩溃交给自家的 Diag 抓，别让 SDK 再包一层异常处理器；
+            事件批量请求开 gzip，服务端已支持；不带 ip 参数（服务端不按 IP 定位）。
+        -->
+        <meta-data
+            android:name="com.mixpanel.android.MPConfig.DisableExceptionHandler"
+            android:value="true" />
+        <meta-data
+            android:name="com.mixpanel.android.MPConfig.GzipRequestPayload"
+            android:value="true" />
+        <meta-data
+            android:name="com.mixpanel.android.MPConfig.UseIpAddressForGeolocation"
+            android:value="false" />
+
+        <!--
             应用内更新：把自己下载的 apk 通过 FileProvider 交给系统安装器。
             exported=false + 只放出 updates/ 目录，别的应用拿不到这里的东西。
         -->

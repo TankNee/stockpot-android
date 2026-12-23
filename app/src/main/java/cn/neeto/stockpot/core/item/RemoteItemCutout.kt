@@ -38,6 +38,7 @@ class RemoteItemCutout(
             // 手机上传 + 服务端 CPU 推理，给足 60 秒；超时就说超时，别一直转
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
+            .addInterceptor(cn.neeto.stockpot.core.telemetry.Telemetry.apiInterceptor)
             .build()
     }
 

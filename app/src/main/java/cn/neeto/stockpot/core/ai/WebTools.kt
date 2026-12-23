@@ -36,6 +36,8 @@ object WebTools {
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)
+        // 搜索与读网页也算接口：slowHttp 由它 newBuilder 出来，拦截器一并继承
+        .addInterceptor(cn.neeto.stockpot.core.telemetry.Telemetry.apiInterceptor)
         .build()
 
     /**

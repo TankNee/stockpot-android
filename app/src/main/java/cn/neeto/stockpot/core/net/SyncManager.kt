@@ -215,16 +215,29 @@ class SyncManager(
      */
     suspend fun syncNow(): Boolean {
         if (!signedIn) return false
+        val startedAt = android.os.SystemClock.uptimeMillis()
+        fun report(ok: Boolean, err: String? = null) {
+            cn.neeto.stockpot.core.telemetry.Telemetry.syncResult(
+                ok,
+                android.os.SystemClock.uptimeMillis() - startedAt,
+                err,
+            )
+        }
         return try {
-            round.run { runRound() }
+            val ok = round.run { runRound() }
+            report(ok, if (ok) null else "failed")
+            ok
         } catch (error: CancellationException) {
             // 页面没了/用户退出，取消照常往外抛，别把 CoroutineScope 的取消吞掉
+            report(false, "cancel")
             throw error
         } catch (error: SingleFlight.Abandoned) {
             // 领跑的那一轮被取消了：这一轮确实没完成，但不必弹错误文案
+            report(false, "abandoned")
             false
         } catch (error: Exception) {
             failed(error)
+            report(false, error::class.java.simpleName)
             false
         }
     }

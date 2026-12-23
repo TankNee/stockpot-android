@@ -6,7 +6,7 @@
 
 ![Stockpot Mobile 浅色界面](docs/shots/hero.jpg)
 
-![version](https://img.shields.io/badge/version-0.19.55-111111) ![platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white) ![kotlin](https://img.shields.io/badge/Kotlin-2.1-7F52FF?logo=kotlin&logoColor=white) ![compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white) ![local-first](https://img.shields.io/badge/local--first-SQLite-D9714E)
+![version](https://img.shields.io/badge/version-0.19.56-111111) ![platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white) ![kotlin](https://img.shields.io/badge/Kotlin-2.1-7F52FF?logo=kotlin&logoColor=white) ![compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white) ![local-first](https://img.shields.io/badge/local--first-SQLite-D9714E)
 
 Stockpot Mobile 是桌面记账软件 [Stockpot](../stockpot) 的 Android 客户端。它不要求你注册账号：账本存在应用私有目录的 SQLite 数据库里，不登录就永远不出这台手机；登录只是**可选项**——登录之后整份账本同步到你自己（或默认的）服务器（[stockpot-server](../stockpot-server)）。行情和汇率是只读的公共接口，同样不需要账号。
 
@@ -169,6 +169,14 @@ Stockpot Mobile 是桌面记账软件 [Stockpot](../stockpot) 的 Android 客户
 - **正式版（stable）/ 尝鲜版（beta）双通道**：客户端检查更新时带上 `channel=beta`（仅尝鲜通道），服务端 `GET /api/v1/app/latest` 按渠道返回各自线路上的最新版本；老客户端不带 `channel` 只会拿到正式版。
 - 尝鲜版可以更快收到新界面预览，随时在设置里切回正式版。
 
+### 监控与埋点
+
+给自家的管理台「监控」页签供数：**不接任何第三方统计服务**，埋点直接发到同步服务器（默认 `https://api.stockpot.neeto.cn/api/v1/telemetry/mixpanel`，在设置里换了服务器就跟着走）。
+
+- **SDK**：Mixpanel Android SDK `8.14.0`（Apache-2.0），只当传输与队列层用——`serverURL` 指到自家的 `/api/v1/telemetry` 收口，关掉自动事件、特性开关和 SDK 自带的崩溃处理器（崩溃仍由 `Diag` 抓）。
+- **上报内容**：`tab_click`（含原地重复点击）、`page_view` / `page_dwell` / `page_render`（浏览、停留时长、首帧）、`app_launch`（冷启动到首帧、Application 到首帧）、`sync_result`（每轮账本同步的结果与耗时）、`api_metrics`（按 60 秒窗口聚合：接口、host、方法、路径、调用量、失败量、网络错误、平均 / P95 / 最大耗时、QPS）。覆盖同步、行情（`HttpURLConnection`）、AI / MCP / 联网工具 / 抠图等所有网络出口。不带任何账目文本或账号内容。
+- **不卡界面**：界面和请求线程上只做「改内存状态 + 往单线程队列丢一条 / 接口聚合器记一笔」，Mixpanel 初始化、JSON、落盘、批量上报全在 `stockpot-telemetry` 后台线程（低优先级守护线程）；退后台时立刻把当前页停留和接口汇总发出去。
+
 ### 图标
 
 ![图标](docs/icons.png)
@@ -229,7 +237,7 @@ Stockpot Mobile 是桌面记账软件 [Stockpot](../stockpot) 的 Android 客户
 
 ## 技术栈与结构
 
-Kotlin 2.1 · Jetpack Compose（BOM 2024.12）· Material 3 · kotlinx.serialization · OkHttp · SQLite · minSdk 26 / targetSdk 35。没有 DI 框架、没有导航库、没有 ORM——单 Activity + 一个状态源，启动快、依赖少。
+Kotlin 2.1 · Jetpack Compose（BOM 2024.12）· Material 3 · kotlinx.serialization · OkHttp · SQLite · Mixpanel Android SDK（埋点）· minSdk 26 / targetSdk 35。没有 DI 框架、没有导航库、没有 ORM——单 Activity + 一个状态源，启动快、依赖少。
 
 ```
 app/src/main/java/cn/neeto/stockpot/
@@ -241,6 +249,7 @@ app/src/main/java/cn/neeto/stockpot/
   core/item/                 物品成本计算、抠图与文件管理
   core/ai/                   LLM 客户端、工具调用、账本 / 物品 / 计算 / 联网 / MCP / 记忆 / 技能
   core/net/                  同步、SingleFlight、更新检查与下载、安装包校验
+  core/telemetry/            埋点总入口（Mixpanel）、接口聚合器、页面停留/首帧计时
   core/settings/             主题、动画、图标、更新通道等偏好
   ui/theme/PorcelainTokens.kt  Porcelain Deck 设计 Token（唯一来源）
   ui/theme/Theme.kt          由 Token 派生的 Material 主题与排版
@@ -248,7 +257,7 @@ app/src/main/java/cn/neeto/stockpot/
   ui/PotViewModel.kt         状态与所有写操作
   ui/components/             卡片、胶囊按钮、分段控件、DrumBalance、图表、日历、流水行、Markdown …
   ui/screens/                总览 / 流水 / 资产 / 物品 / AI / 设置 / 账号 / 分类 / 规则 / 项目 / 股票 / 导入 / 记一笔 …
-app/src/test/java/…          243 条单元测试 + 45 个账本压测场景
+app/src/test/java/…          259 条单元测试 + 45 个账本压测场景
 docs/shots/                  README 截图
 DESIGN.md                    Porcelain Deck 设计规范
 ```

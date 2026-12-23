@@ -64,6 +64,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -79,6 +80,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Rect
@@ -102,8 +104,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.neeto.stockpot.core.ai.AiEdit
+import cn.neeto.stockpot.core.telemetry.Telemetry
 import cn.neeto.stockpot.core.data.Fmt
 import cn.neeto.stockpot.core.data.StockMath
 import cn.neeto.stockpot.AppShortcuts
@@ -251,6 +257,18 @@ private fun isOverlay(route: String): Boolean =
 
 /** tab 访问轨迹，用来接管返回键：去哪儿的顺序都记着，返回就一步步退。 */
 private const val TRAIL_SEP = "|"
+
+/**
+ * 埋点里的页面名：带 id 的叠加页归到同一类，其余直接用路由名
+ * （管理台的 pageLabel 按这些名字映射中文）。
+ */
+private fun pageOfRoute(route: String): String = when {
+    route.startsWith(PROJECT_PREFIX) -> PROJECT_PREFIX
+    route.startsWith(STOCK_ACC_PREFIX) -> STOCK_ACC_PREFIX
+    route.startsWith(STOCK_DETAIL_PREFIX) -> STOCK_DETAIL_PREFIX
+    route.startsWith(STOCK_HOLDING_PREFIX) -> STOCK_HOLDING_PREFIX
+    else -> route
+}
 
 private fun decodeTrail(encoded: String): List<String> =
     encoded.split(TRAIL_SEP).filter { it.isNotEmpty() }.ifEmpty { listOf("overview") }
@@ -550,6 +568,9 @@ fun PotRoot(
     }
 
     fun selectTab(id: String) {
+        // 底部每个 tab 的点击都记，包括原地又点一次（很多界面会顺手滚回顶部）
+        val visibleTab = if (overlay) lastTab else route
+        Telemetry.tabClick(id, from = visibleTab, same = visibleTab == id)
         if (route == id) return
         parentRoute = null
         lastTab = id
@@ -588,6 +609,24 @@ fun PotRoot(
     // 离开 AI 页就把抽屉收掉，免得下次点回来它自己还开着
     LaunchedEffect(route) {
         if (route != TAB_AI) aiHistoryOpen = false
+    }
+
+    // 埋点：当前 tab 上下文跟着底栏走（叠加页里沿用 lastTab）
+    LaunchedEffect(lastTab) { Telemetry.setTab(lastTab) }
+
+    // 埋点：退后台结掉当前页停留并催一次上报，回前台接着计时。
+    // 回调里只在内存里改状态、往后台单线程队列丢一条，不碰磁盘和网络。
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> Telemetry.resumePage()
+                Lifecycle.Event.ON_STOP -> Telemetry.pausePage("background")
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val stateHolder = rememberSaveableStateHolder()
@@ -679,8 +718,15 @@ fun PotRoot(
                             },
                             label = "tab",
                         ) { current ->
-                            // 页面切换记一笔：闪退后能看出是从哪一页崩的
-                            LaunchedEffect(current) { Diag.step("route", current) }
+                            // 首帧计时从内容开始组合算起：组合 + 布局 + 绘制都算这一页的渲染耗时
+                            val page = pageOfRoute(current)
+                            val enterAt = remember(current) { android.os.SystemClock.uptimeMillis() }
+                            val drawProbe = remember(current) { BooleanArray(1) }
+                            // 页面切换记一笔：闪退后能看出是从哪一页崩的；顺便结掉上一页停留、记新页浏览
+                            LaunchedEffect(current) {
+                                Diag.step("route", current)
+                                Telemetry.enterPage(page, enterAt)
+                            }
                             // 账户表单每次打开都用自己的桶，见 walletDraftSeq 的说明
                             val stateKey = if (current == ROUTE_WALLET_EDIT) {
                                 "$current#${walletDraftSeq}"
@@ -691,7 +737,19 @@ fun PotRoot(
                                 // 叠加页自己带返回头（EditorBar 那种），顶栏让位。
                                 // 但顶栏只塌到状态栏那一条线为止，正好替叠加页占住状态栏的高度，
                                 // 所以这里不用再补 statusBarsPadding——转场里内容也就不会先窜上去再落回来。
-                                Box(Modifier.fillMaxSize()) {
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .drawWithContent {
+                                            drawContent()
+                                            // 只报这一页的第一次绘制：动画里每帧重画不再重复计
+                                            if (!drawProbe[0]) {
+                                                drawProbe[0] = true
+                                                // 令牌用这一页开始组合的时刻，和 enterPage 的 startedAt 是同一个值
+                                                Telemetry.pageDrawn(enterAt)
+                                            }
+                                        },
+                                ) {
                                     when {
                                     current == "overview" -> OverviewScreen(
                                         ledger = ledger,

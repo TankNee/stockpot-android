@@ -40,8 +40,8 @@ android {
         applicationId = "cn.neeto.stockpot"
         minSdk = 26
         targetSdk = 35
-        versionCode = 99
-        versionName = "0.19.55"
+        versionCode = 100
+        versionName = "0.19.56"
         vectorDrawables.useSupportLibrary = true
         buildConfigField("String", "DEFAULT_SERVER", "\"$defaultServer\"")
     }
@@ -128,6 +128,9 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     // 同步用：行情那边用的是 JDK 的 HttpURLConnection，账号和同步走 OkHttp
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // 埋点：Mixpanel Android SDK（Apache-2.0），serverURL 指到自家 /api/v1/telemetry 收口。
+    // 只在后台线程里调它，界面和请求路径上不碰 SDK 的锁和磁盘。
+    implementation("com.mixpanel.android:mixpanel-android:8.14.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 

@@ -111,6 +111,8 @@ class SettingsStore(context: Context) {
         val normalized = url.trim().trimEnd('/').ifBlank { AppSettings.DEFAULT_SERVER }
         prefs.edit().putString("serverUrl", normalized).apply()
         _state.value = _state.value.copy(serverUrl = normalized)
+        // 埋点跟着同步服务器走：自建服务器的用户在自己的管理台也能看到监控
+        cn.neeto.stockpot.core.telemetry.Telemetry.setServerBase(normalized)
     }
 
     /** 换图标样式。返回 false 表示系统拒绝（个别 ROM 会拦），调用方负责提示。 */

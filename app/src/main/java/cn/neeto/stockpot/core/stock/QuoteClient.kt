@@ -391,19 +391,32 @@ object QuoteClient {
     }.getOrNull()
 
     private fun get(url: String, referer: String = "https://gu.qq.com/"): String {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 6_000
-            readTimeout = 8_000
-            requestMethod = "GET"
-            setRequestProperty("User-Agent", UA)
-            setRequestProperty("Referer", referer)
-        }
-        return try {
-            if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode}")
+        val startedAt = System.nanoTime()
+        var ok = false
+        var netErr = false
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 6_000
+                readTimeout = 8_000
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", UA)
+                setRequestProperty("Referer", referer)
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) error("HTTP $code")
             val bytes = conn.inputStream.use { it.readBytes() }
-            decode(bytes, conn.contentType)
+            val text = decode(bytes, conn.contentType)
+            ok = true
+            return text
+        } catch (error: java.io.IOException) {
+            netErr = true
+            throw error
         } finally {
-            conn.disconnect()
+            runCatching { conn?.disconnect() }
+            // 行情接口埋点：HTTP 非 2xx 算失败，连不上/超时算网络错误；只记内存，不拖慢请求
+            val ms = (System.nanoTime() - startedAt) / 1_000_000L
+            cn.neeto.stockpot.core.telemetry.Telemetry.recordUrl(url, ms, ok, netErr)
         }
     }
 

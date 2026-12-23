@@ -65,6 +65,8 @@ class LlmClient {
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
+        // 接口埋点：按响应头到达计时（流式回复量的就是首字前这段），不改变流式读取本身
+        .addInterceptor(cn.neeto.stockpot.core.telemetry.Telemetry.apiInterceptor)
         .build()
 
     fun stream(

@@ -64,6 +64,8 @@ class PotApp : Application() {
             "分类 ${data.categories.size} / 规则 ${data.rules.size} / 条目 ${data.entries.size} / 账户 ${data.accounts.size}"
         }
         settings = SettingsStore(this)
+        // 埋点：只挂一个后台定时器和几个内存计数，Mixpanel 实例留到后台线程再建，不拖慢冷启动
+        cn.neeto.stockpot.core.telemetry.Telemetry.install(this, settings.state.value.serverUrl)
         aiSettings = AiSettingsStore(this)
         aiMemory = AiMemoryStore(this)
         auth = AuthStore(this)
