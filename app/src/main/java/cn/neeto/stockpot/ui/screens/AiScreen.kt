@@ -21,6 +21,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -88,15 +90,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -157,6 +166,11 @@ fun AiScreen(
     val context = LocalContext.current
     val colors = LocalPotColors.current
     val haptics = rememberHaptics()
+    val focusManager = LocalFocusManager.current
+    // 输入栏在窗口里的位置：用来判断这一下点在输入栏里还是点到别处了。
+    // 只有点到别处才收焦点；点输入栏自己不能先清再找回，不然键盘会闪一下。
+    val boxCoords = remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val composerBounds = remember { mutableStateOf(Rect.Zero) }
 
     val configured = settings.baseUrl.isNotBlank() && settings.apiKey.isNotBlank()
     val density = LocalDensity.current
@@ -206,6 +220,21 @@ fun AiScreen(
         if (att == null) onToast("这个文件读不了，先转成 txt / csv / md") else pending = pending + att
     }
 
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { boxCoords.value = it }
+            // 在 Initial 阶段只旁听、不 consume：点到输入栏外的任何地方就收掉焦点，
+            // 光标和键盘一起退场；列表滚动和卡片点击照旧。
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val coords = boxCoords.value
+                    val at = coords?.localToWindow(down.position) ?: down.position
+                    if (!composerBounds.value.contains(at)) focusManager.clearFocus()
+                }
+            },
+    ) {
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
             when {
@@ -282,7 +311,9 @@ fun AiScreen(
                 pending = emptyList()
             },
             onStop = { vm.ai.stop() },
+            onBounds = { composerBounds.value = it },
         )
+    }
     }
 
     // 点图看大图：整屏黑底，点哪儿都关
@@ -956,11 +987,13 @@ private fun AiComposer(
     onPreview: (AiAttachment) -> Unit = {},
     onSend: (String, List<AiAttachment>) -> Unit,
     onStop: () -> Unit,
+    onBounds: (Rect) -> Unit = {},
 ) {
     val colors = LocalPotColors.current
     var draft by rememberSaveable { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
 
     fun submit() {
         val text = draft.trim()
@@ -968,6 +1001,7 @@ private fun AiComposer(
         if (text.isEmpty() && attachments.none { !it.isImage }) return
         draft = ""
         keyboard?.hide()
+        focusManager.clearFocus()
         onSend(text, attachments)
     }
 
@@ -1040,6 +1074,7 @@ private fun AiComposer(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
                 .heightIn(min = ComposerHeight)
+                .onGloballyPositioned { onBounds(it.boundsInWindow()) }
                 .clip(ComposerShape)
                 .background(colors.panel)
                 .border(PorcelainDeck.Size.hairline, colors.lineStrong, ComposerShape)
