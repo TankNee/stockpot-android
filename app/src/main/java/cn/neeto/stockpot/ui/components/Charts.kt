@@ -26,6 +26,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.AnnotatedString
@@ -357,8 +358,11 @@ fun YearBars(
 }
 
 /**
- * 月度日历：格子深浅表示当天花销，收入用右下角绿点标记。
+ * 月度日历：有花销的日子按金额给一层暖色底，没流水的日子留白，金额带正负号走红绿。
  * 点一天可以看当天流水。
+ *
+ * 底色用支出色（陶土红）的浅淡渐变，跟纸面同一暖调；以前是拿墨色叠半透明，
+ * 高花销日会压成一坨深灰、红字直接糊掉，整片格子也像蒙了灰。
  *
  * 42 个格子共用一个点击手势：以前每个格子一个 Modifier.clickable，
  * 一屏就是 42 个 ripple 节点，滑动时明显掉帧。
@@ -443,14 +447,22 @@ private fun CalendarCell(
     isSelected: Boolean,
 ) {
     val colors = LocalPotColors.current
-    val ratio = day.expense.toFloat() / maxValue
+    val dark = colors.canvas.luminance() < 0.5f
+    val ratio = (day.expense.toFloat() / maxValue).coerceIn(0f, 1f)
+    val active = day.expense > 0 || day.income > 0
+    // 没流水的日子不铺底：一整片灰方格压在白卡上又脏又抢眼，留白反而干净。
+    // 花了钱的日子用支出色调出浅暖底，金额越大越明显；只有进账的日子用一点鼠尾草绿。
     val tint = when {
-        day.expense <= 0 -> colors.panel2
-        // 热力格是「一眼扫量级」用的，深色纸上底色本来就沉，
-        // 同一档 alpha 会比浅色纸淡一截，所以整体上调。
-        colors.canvas.luminance() < 0.5f -> colors.brand.copy(alpha = 0.14f + 0.46f * ratio)
-        else -> colors.brand.copy(alpha = 0.07f + 0.36f * ratio)
+        day.expense > 0 -> colors.expense.copy(
+            alpha = if (dark) 0.09f + 0.16f * ratio else 0.05f + 0.12f * ratio,
+        )
+        day.income > 0 -> colors.income.copy(alpha = if (dark) 0.16f else 0.09f)
+        isSelected -> colors.ink.copy(alpha = 0.05f)
+        else -> Color.Transparent
     }
+    // 底色一重，原色红绿在 9sp 小字上就发灰了：两边都往墨色压一点，保证读得清
+    val expenseInk = if (dark) lerp(colors.expense, colors.ink, 0.22f) else lerp(colors.expense, colors.ink, 0.32f)
+    val incomeInk = if (dark) lerp(colors.income, colors.ink, 0.22f) else lerp(colors.income, colors.ink, 0.30f)
     val shape = RoundedCornerShape(9.dp)
     Box(
         modifier = Modifier
@@ -458,14 +470,18 @@ private fun CalendarCell(
             .height(50.dp)
             .then(if (isSelected || isToday) Modifier.border(1.dp, if (isSelected) colors.brand else colors.lineStrong, shape) else Modifier)
             .background(tint, shape)
-            .padding(horizontal = 5.dp, vertical = 4.dp),
+            .padding(horizontal = 4.dp, vertical = 4.dp),
     ) {
         Column(Modifier.fillMaxSize()) {
             Text(
                 text = day.day.toString(),
                 fontSize = 11.sp,
-                color = if (isToday) colors.brandInk else colors.ink2,
-                fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (isToday || active) colors.ink else colors.ink2,
+                fontWeight = when {
+                    isToday -> FontWeight.SemiBold
+                    active -> FontWeight.Medium
+                    else -> FontWeight.Normal
+                },
             )
             Spacer(Modifier.weight(1f))
             // 金额带正负号：支出 -、收入 +，颜色跟着走，扫一眼就知道这天是花还是进
@@ -473,16 +489,17 @@ private fun CalendarCell(
             val amount = when {
                 net > 0 -> "+" + Fmt.compact(net)
                 net < 0 -> "-" + Fmt.compact(-net)
-                day.expense > 0 || day.income > 0 -> "0"
+                active -> "0"
                 else -> ""
             }
             Text(
                 text = amount,
                 fontSize = 9.sp,
+                fontWeight = FontWeight.Medium,
                 color = when {
-                    net > 0 -> colors.income
-                    net < 0 -> colors.expense
-                    else -> colors.ink3
+                    net > 0 -> incomeInk
+                    net < 0 -> expenseInk
+                    else -> colors.ink2
                 },
                 maxLines = 1,
             )
