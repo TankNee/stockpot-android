@@ -3,7 +3,7 @@ package cn.neeto.stockpot.core.importer
 /** 引号感知的 CSV 切分：字段里可以有逗号、换行和转义的 `""`。 */
 object Csv {
 
-    fun rows(text: String): List<List<String>> {
+    fun rows(text: String, delimiter: Char = ','): List<List<String>> {
         val rows = ArrayList<List<String>>()
         val row = ArrayList<String>()
         val field = StringBuilder()
@@ -29,7 +29,7 @@ object Csv {
                     i++
                 }
                 ch == '"' -> quoted = !quoted
-                ch == ',' && !quoted -> flushField()
+                ch == delimiter && !quoted -> flushField()
                 (ch == '\n' || ch == '\r') && !quoted -> {
                     flushRow()
                     if (ch == '\r' && i + 1 < text.length && text[i + 1] == '\n') i++

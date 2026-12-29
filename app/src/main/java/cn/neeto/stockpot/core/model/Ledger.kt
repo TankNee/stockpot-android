@@ -31,6 +31,9 @@ object Source {
     const val ICOST = "icost"
     const val GENERIC = "generic"
     const val IMPORTED = "imported"
+
+    /** AI 读表整理后导入的账单（Excel / CSV 列映射） */
+    const val AI = "ai"
 }
 
 @Serializable

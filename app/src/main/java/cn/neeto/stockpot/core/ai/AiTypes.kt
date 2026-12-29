@@ -80,7 +80,105 @@ sealed interface Block {
     @Serializable
     @SerialName("error")
     data class Error(val text: String = "") : Block
+
+    /**
+     * 一次「问用户」的过程：模型给了问题和选项，用户在底部面板里选完。
+     * 答案跟着这条块留在对话里——下次翻回来还看得见当时是怎么定的。
+     */
+    @Serializable
+    @SerialName("ask")
+    data class Ask(
+        val id: String = "",
+        val questions: List<AskQuestion> = emptyList(),
+        /** 问题 id → 用户选的答案（多选就是多条） */
+        val answers: Map<String, List<String>> = emptyMap(),
+        /** 用户跳过 / 取消了这次提问 */
+        val skipped: Boolean = false,
+    ) : Block
+
+    /**
+     * AI 整理好的一份账单预览。
+     *
+     * 真正要导入的账单不由模型搬运：这里只存「哪份文件 + 用了什么列映射」，
+     * 点导入时本地重新按映射把原表读成 [cn.neeto.stockpot.core.importer.ParsedBill]，
+     * 走的是和设置里「导入账单」完全同一条 [cn.neeto.stockpot.core.importer.ImportEngine]。
+     */
+    @Serializable
+    @SerialName("import")
+    data class Import(
+        val id: String = "",
+        val fileName: String = "",
+        val source: String = "",
+        /** 表格原文件在应用私有目录里的路径 */
+        val tablePath: String = "",
+        /** map | auto */
+        val mode: String = "map",
+        /** TableImportSpec 的 JSON */
+        val specJson: String = "",
+        val rows: Int = 0,
+        val duplicates: Int = 0,
+        val ignored: Int = 0,
+        val expense: Long = 0,
+        val income: Long = 0,
+        val firstDate: String = "",
+        val lastDate: String = "",
+        val samples: List<ImportSample> = emptyList(),
+        /** 列映射说明，如「日期 ← 交易日期」 */
+        val mapping: List<String> = emptyList(),
+        /** 没读出来的行号（1 基，最多几个） */
+        val ignoredSamples: List<Int> = emptyList(),
+        /** 正在写入账本 */
+        val importing: Boolean = false,
+        /** 用户点了导入并且写进了账本 */
+        val imported: Boolean = false,
+        /** 用户点了放弃 */
+        val dismissed: Boolean = false,
+        /** 同一条回复里后来又整理了一版，这一版作废 */
+        val superseded: Boolean = false,
+        val added: Int = 0,
+        val linkedRefunds: Int = 0,
+        val skippedDuplicates: Int = 0,
+        val error: String = "",
+    ) : Block
 }
+
+/** 底部选择面板里的一个问题。 */
+@Serializable
+data class AskQuestion(
+    val id: String = "",
+    val header: String = "",
+    val question: String = "",
+    val options: List<AskOption> = emptyList(),
+    val multi: Boolean = false,
+    val allowOther: Boolean = true,
+)
+
+@Serializable
+data class AskOption(
+    val label: String,
+    val description: String = "",
+)
+
+/** 导入预览卡里的一行样例。 */
+@Serializable
+data class ImportSample(
+    val date: String = "",
+    val time: String = "",
+    val kind: String = "expense",
+    val amount: Long = 0,
+    val counterparty: String = "",
+    val category: String = "",
+    val account: String = "",
+    val note: String = "",
+)
+
+/** 正等着用户回答的那次提问。只活在当前这一轮，不落盘。 */
+data class PendingAsk(
+    val id: String,
+    val replyId: String,
+    val blockIndex: Int,
+    val questions: List<AskQuestion>,
+)
 
 @Serializable
 enum class ToolState {
@@ -113,14 +211,19 @@ data class AiAttachment(
     val kind: String,
     val name: String,
     val path: String,
-    /** 文本文件读进来多少字（图片是 0） */
+    /** 文本文件读进来多少字（图片、表格是 0） */
     val chars: Int = 0,
+    /** 表格文件一共多少行（非表格是 0） */
+    val rows: Int = 0,
 ) {
     val isImage: Boolean get() = kind == KIND_IMAGE
+    val isTable: Boolean get() = kind == KIND_TABLE
 
     companion object {
         const val KIND_IMAGE = "image"
         const val KIND_FILE = "file"
+        /** Excel / CSV 这类表格：原文件留在本地，AI 读摘要，导入时本地重新解析 */
+        const val KIND_TABLE = "table"
     }
 }
 
@@ -221,4 +324,8 @@ class ToolContext(
      * 不接就说明这个版本没法从 AI 这边存图。
      */
     val itemPhoto: (suspend (itemId: String, path: String) -> Pair<String, String>?)? = null,
+    /** 当前对话里用户发过的表格附件（按时间顺序，最后一份最新） */
+    val tables: () -> List<AiAttachment> = { emptyList() },
+    /** 把一份整理好的账单预览卡挂进当前这条回复（真正导入还要等用户点卡片上的按钮） */
+    val stageImport: ((Block.Import) -> Unit)? = null,
 )

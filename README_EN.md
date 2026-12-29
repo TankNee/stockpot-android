@@ -6,7 +6,7 @@
 
 ![Stockpot Mobile in light mode](docs/shots/hero.jpg)
 
-![version](https://img.shields.io/badge/version-0.19.55-111111) ![platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white) ![kotlin](https://img.shields.io/badge/Kotlin-2.1-7F52FF?logo=kotlin&logoColor=white) ![compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white) ![local-first](https://img.shields.io/badge/local--first-SQLite-D9714E)
+![version](https://img.shields.io/badge/version-0.19.57-111111) ![platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white) ![kotlin](https://img.shields.io/badge/Kotlin-2.1-7F52FF?logo=kotlin&logoColor=white) ![compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white) ![local-first](https://img.shields.io/badge/local--first-SQLite-D9714E)
 
 Stockpot Mobile is the Android companion to the desktop ledger [Stockpot](../stockpot). No account is required: your ledger lives in a private SQLite database on the device and never leaves the phone unless you sign in. Signing in is **optional** — it syncs the whole ledger to your own (or the default) server ([stockpot-server](../stockpot-server)). Market quotes and FX rates come from read-only public APIs and need no account either.
 
@@ -120,6 +120,7 @@ Five tabs: **Overview / Entries / Assets / AI / Settings** (the AI tab can be hi
 - It **really calls tools** to read your ledger — monthly check-up, spend breakdown, assets & liabilities and holdings P&L come as ready-made prompts. If it cannot find something it says so rather than making it up.
 - Markdown rendering, collapsible reasoning, token usage and generation speed; the AI can propose entry edits, but **they only apply after you confirm**.
 - Optional extras: web search (separate search service or a DeepSeek search model), MCP servers, skills, memory, photo and file attachments, and optional chat-history sync.
+- **Hand it a spreadsheet**: attach an Excel (`.xlsx`) or CSV / TSV file and the AI reads only a header-and-sample digest (never the whole sheet), works out a column mapping and shows a preview card in the chat (source, importable / duplicate / ignored counts, income and expense totals, date range, mapping, a few samples). When a field is ambiguous (which row is the header, what a sign means, category mapping), a bottom sheet asks you and the conversation continues from there. Nothing is written until you tap “Import N entries”, and it runs through the same import engine and dedupe rules as Settings.
 
 ### Stocks
 
@@ -136,6 +137,7 @@ Five tabs: **Overview / Entries / Assets / AI / Settings** (the AI tab can be hi
 ### Import
 
 - WeChat `.xlsx`, Alipay `.csv`, iCost `.xlsx` / `.csv`, generic CSV and the desktop `ledger.json`.
+- Tables exported by other apps can go through the **AI assistant** instead: attach `.xlsx` / `.csv` / `.tsv` in a chat, confirm the preview card, and it imports with source “AI 整理”.
 - Everything is previewed first (new / duplicates / ignored, income and expense totals, date range, sample rows) before anything is written. Sharing a file from WeChat or Alipay straight into Stockpot lands on the import page.
 
 ### Settings

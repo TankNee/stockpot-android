@@ -73,6 +73,7 @@ fun sourceLabel(source: String): String = when (source) {
     "icost" -> "iCost"
     "generic" -> "通用 CSV"
     "imported" -> "账本 JSON"
+    "ai" -> "AI 整理"
     "manual" -> "手工记账"
     else -> source
 }

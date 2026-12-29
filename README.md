@@ -6,7 +6,7 @@
 
 ![Stockpot Mobile 浅色界面](docs/shots/hero.jpg)
 
-![version](https://img.shields.io/badge/version-0.19.56-111111) ![platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white) ![kotlin](https://img.shields.io/badge/Kotlin-2.1-7F52FF?logo=kotlin&logoColor=white) ![compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white) ![local-first](https://img.shields.io/badge/local--first-SQLite-D9714E)
+![version](https://img.shields.io/badge/version-0.19.57-111111) ![platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white) ![kotlin](https://img.shields.io/badge/Kotlin-2.1-7F52FF?logo=kotlin&logoColor=white) ![compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white) ![local-first](https://img.shields.io/badge/local--first-SQLite-D9714E)
 
 Stockpot Mobile 是桌面记账软件 [Stockpot](../stockpot) 的 Android 客户端。它不要求你注册账号：账本存在应用私有目录的 SQLite 数据库里，不登录就永远不出这台手机；登录只是**可选项**——登录之后整份账本同步到你自己（或默认的）服务器（[stockpot-server](../stockpot-server)）。行情和汇率是只读的公共接口，同样不需要账号。
 
@@ -121,6 +121,7 @@ Stockpot Mobile 是桌面记账软件 [Stockpot](../stockpot) 的 Android 客户
 - 它会**调用工具**真的去翻账本：月度体检、花销透视、资产与负债、持仓盈亏都有现成的问题模板；查不到的东西直接说查不到，不编造。
 - 支持 Markdown 渲染、思考过程折叠、token 用量与生成速度显示；可以让 AI 提出账目修改，但**必须经你确认**才会写入账本。
 - 可选能力：联网搜索（独立搜索服务或 DeepSeek 搜索模型）、MCP 服务器、技能、记忆；支持从相册或文件添加附件；聊天记录可选择同步。
+- **丢一份表格让它整理成账单**：从加号选 Excel（`.xlsx`）或 CSV / TSV，AI 只读表头与几行样例摘要（不把整张表塞给模型），整理出列映射后在对话里给一张预览卡（来源、可导入 / 重复 / 忽略、收支合计、日期范围、列映射、几笔样例）；拿不准的字段（哪行是表头、正负号含义、分类对应……）会让底部面板弹出来让你点选，答完接着往下走；点卡片上的「导入 N 笔」才真正写入账本，走的是设置页导入同一套引擎与去重规则。
 
 ### 股票
 
@@ -137,6 +138,7 @@ Stockpot Mobile 是桌面记账软件 [Stockpot](../stockpot) 的 Android 客户
 ### 导入账单
 
 - 支持微信 `.xlsx`、支付宝 `.csv`、iCost `.xlsx` / `.csv`、通用 CSV、桌面端 `ledger.json`。
+- 其他软件导出的表也可以交给 **AI 助手**整理：在对话里附上 `.xlsx` / `.csv` / `.tsv`，确认预览卡后导入，来源记为「AI 整理」。
 - 导入前先预览（新增 / 重复 / 忽略、收支合计、日期范围、样例行），确认后才写入；在微信 / 支付宝里直接「分享到 Stockpot」也会落到导入页。
 - 详细解析规则见下表。
 
@@ -194,6 +196,7 @@ Stockpot Mobile 是桌面记账软件 [Stockpot](../stockpot) 的 Android 客户
 | iCost | `.xlsx` / `.csv` | 保留 `一级分类 / 二级分类` 两级分类 |
 | 通用 CSV | `.csv` | 日期 + 金额即可；支持 `支出金额` / `收入金额` 分列，银行流水也能进 |
 | Stockpot 账本 | `.json` | 按 id + 去重键合并，重复导入不产生重复账目 |
+| AI 整理 | `.xlsx` / `.csv` / `.tsv` | 列映射由 AI 给出、你点预览卡确认；符号含义拿不准时会先弹选项问你 |
 
 解析规则（与桌面端一致）：
 

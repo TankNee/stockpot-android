@@ -533,6 +533,7 @@ private fun pickSourceLabel(source: String): String = when (source) {
     Source.ICOST -> "iCost 导出"
     Source.GENERIC -> "通用账单"
     Source.IMPORTED -> "导入"
+    Source.AI -> "AI 整理"
     Source.MANUAL -> "手工记账"
     else -> source.ifBlank { "未知" }
 }

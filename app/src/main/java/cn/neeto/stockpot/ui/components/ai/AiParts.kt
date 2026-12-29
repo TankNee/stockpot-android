@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Psychology
@@ -424,6 +425,8 @@ internal fun toolIcon(name: String): ImageVector = when {
     name.startsWith("mcp_") -> Icons.Outlined.Extension
     name == "web_search" || name == "read_url" -> Icons.Outlined.Language
     name == "load_skill" -> Icons.Outlined.MenuBook
+    name == "ask_user_question" -> Icons.Outlined.HelpOutline
+    name == "stage_import" -> Icons.Outlined.ReceiptLong
     name == "remember" || name == "forget" -> Icons.Outlined.Psychology
     name.startsWith("add_") || name.startsWith("update_") || name.startsWith("delete_") -> Icons.Outlined.Edit
     name.contains("wallet") || name.contains("account") -> Icons.Outlined.AccountBalanceWallet

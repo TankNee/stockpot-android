@@ -2,10 +2,15 @@ package cn.neeto.stockpot.core.ai
 
 import cn.neeto.stockpot.core.data.Fmt
 import cn.neeto.stockpot.core.data.LedgerMath
+import cn.neeto.stockpot.core.importer.BillParser
+import cn.neeto.stockpot.core.importer.ImportEngine
+import cn.neeto.stockpot.core.importer.TableImport
+import cn.neeto.stockpot.core.importer.TableImportSpec
 import cn.neeto.stockpot.core.model.Ledger
 import cn.neeto.stockpot.core.model.Quote
 import cn.neeto.stockpot.core.model.Rates
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,6 +28,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -80,6 +86,8 @@ data class AiState(
     val currentId: String? = null,
     /** AI 想改但还没确认的改动。用户点「应用」才真的写进账本 */
     val pending: List<AiEdit> = emptyList(),
+    /** 正等着用户回答的问题；不为空时界面弹出选择面板 */
+    val ask: PendingAsk? = null,
 ) {
     enum class Phase {
         IDLE,
@@ -92,6 +100,9 @@ data class AiState(
 
         /** 正在跑工具 */
         ACTING,
+
+        /** 工具停下来等用户回答（底部选择面板开着） */
+        WAITING,
     }
 
     val busy: Boolean get() = phase != Phase.IDLE
@@ -165,6 +176,17 @@ class AiEngine(
     /** 这两样在会话里不持久化，重启后从界面消息重建 */
     private var wireHistory: MutableList<WireMessage> = mutableListOf()
 
+    /** 正在跑工具的那条回复：工具把预览卡挂到它下面 */
+    private var activeReplyId: String? = null
+
+    /** 这一轮等用户回答的提问：完成它，模型那边的 await 就醒过来 */
+    private var askReply: CompletableDeferred<AskReply?>? = null
+    private var pendingAsk: PendingAsk? = null
+    private class AskReply(val answers: Map<String, List<String>>, val skipped: Boolean)
+
+    /** 工具在 IO 线程里挂好的预览卡，回到主线程再写进消息 */
+    private val stagedQueue = ArrayList<Block.Import>()
+
     /** 这一轮用户带上来的图片路径：AI 加物品时当照片用 */
     private var roundPhotos: List<String> = emptyList()
 
@@ -189,6 +211,8 @@ class AiEngine(
         quotes = quotesProvider,
         rates = ratesProvider,
         settings = { settingsStore.state.value },
+        tables = { _state.value.messages.flatMap { it.attachments }.filter { it.isTable } },
+        stageImport = { block -> synchronized(stagedQueue) { stagedQueue.add(block) } },
     )
 
     init {
@@ -256,11 +280,16 @@ class AiEngine(
             currentId = currentId,
         )
         // 图片走 data URL 一起发；文本文件把正文拼进这段话里——
-        // 模型没有「读文件」这个动作，它只看得到字
+        // 模型没有「读文件」这个动作，它只看得到字。
+        // 表格（Excel / CSV）给的是摘要：表头 + 几行样例 + 列概况，完整内容留在本地等列映射确定后自己读
         val fileText = attachments.filter { !it.isImage }
             .joinToString("") { att ->
-                val body = AiFiles.readText(att.path)
-                "\n\n【附件：${att.name}】\n```\n$body\n```"
+                if (att.isTable) {
+                    "\n\n【附件：${att.name}（表格，${att.rows} 行）】\n" + AiFiles.tableDigest(att.path)
+                } else {
+                    val body = AiFiles.readText(att.path)
+                    "\n\n【附件：${att.name}】\n```\n$body\n```"
+                }
             }
         val images = attachments.filter { it.isImage }.mapNotNull { AiFiles.dataUrl(it.path) }
         // 工具里要拿到这一轮的图片：用户拍了张东西说「加进来」，模型调用 add_item
@@ -299,7 +328,9 @@ class AiEngine(
                 msg
             }
         }
-        _state.value = _state.value.copy(messages = messages, phase = AiState.Phase.IDLE, activity = "")
+        askReply = null
+        pendingAsk = null
+        _state.value = _state.value.copy(messages = messages, phase = AiState.Phase.IDLE, activity = "", ask = null)
         persist()
     }
 
@@ -326,6 +357,7 @@ class AiEngine(
             phase = AiState.Phase.IDLE,
             activity = "",
             currentId = null,
+            ask = null,
         )
         wireHistory = mutableListOf()
     }
@@ -343,6 +375,7 @@ class AiEngine(
             phase = AiState.Phase.IDLE,
             activity = "",
             currentId = id,
+            ask = null,
         )
     }
 
@@ -358,6 +391,7 @@ class AiEngine(
             phase = AiState.Phase.IDLE,
             activity = "",
             currentId = null,
+            ask = null,
         )
         scope.launch(Dispatchers.IO) { chatStore.save(emptyList()) }
     }
@@ -403,6 +437,108 @@ class AiEngine(
     /** 设置里换了接口，把状态里的模型名跟上，界面上显示的才不会还是旧的 */
     fun syncModel() {
         _state.value = _state.value.copy(model = settingsStore.state.value.model)
+    }
+
+    /* ------------------------------ 提问与导入 ------------------------------ */
+
+    /** 用户点完选择面板：把答案交给正在等的那次 ask_user_question */
+    fun answerAsk(answers: Map<String, List<String>>) {
+        val deferred = askReply ?: return
+        val cleaned = answers.entries
+            .associate { (key, values) -> key to values.map { it.trim() }.filter { it.isNotEmpty() } }
+            .filterValues { it.isNotEmpty() }
+        _state.value = _state.value.copy(ask = null)
+        deferred.complete(AskReply(cleaned, skipped = false))
+    }
+
+    /** 用户划掉 / 点了跳过：不回答，让模型自己决定下一步 */
+    fun skipAsk() {
+        val deferred = askReply ?: return
+        _state.value = _state.value.copy(ask = null)
+        deferred.complete(null)
+    }
+
+    /**
+     * 用户点了预览卡上的「导入」：用和设置页导入同一套 [ImportEngine] 把这份表写进账本。
+     * 重新按原表 + 当时的列映射解析，几秒后卡片翻成「已导入 N 笔」。
+     */
+    fun importBlock(blockId: String) {
+        val block = _state.value.messages.flatMap { it.blocks }
+            .filterIsInstance<Block.Import>()
+            .firstOrNull { it.id == blockId } ?: return
+        if (block.imported || block.importing || block.dismissed || block.superseded) return
+        updateImportBlock(blockId) { it.copy(importing = true, error = "") }
+        scope.launch {
+            val rebuilt = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = File(block.tablePath).readBytes()
+                    val spec = TableImport.specFromJson(block.specJson) ?: TableImportSpec(mode = "map")
+                    if (block.mode == "auto" || spec.isAuto) {
+                        val auto = BillParser.parseBytes(bytes)
+                        if (!auto.detected || auto.rows.isEmpty()) error("表格已经认不出来了，请让 AI 重新整理一次")
+                        auto
+                    } else {
+                        val rows = TableImport.readTable(bytes, block.fileName) ?: error("表格文件读不出来，可能已经损坏")
+                        TableImport.buildBill(rows, spec, ledgerProvider().categories.map { it.path }).bill
+                    }
+                }
+            }
+            val bill = rebuilt.getOrElse { e ->
+                updateImportBlock(blockId) { it.copy(importing = false, error = e.message ?: "读表格失败") }
+                persist()
+                return@launch
+            }
+            val outcome = runCatching {
+                val current = ledgerProvider()
+                val result = ImportEngine.apply(current, bill, block.fileName)
+                ledgerWriter(result.ledger)
+                result
+            }.getOrElse { e ->
+                updateImportBlock(blockId) { it.copy(importing = false, error = "写入账本失败：${e.message ?: "未知错误"}") }
+                persist()
+                return@launch
+            }
+            updateImportBlock(blockId) {
+                it.copy(
+                    importing = false,
+                    imported = true,
+                    added = outcome.added,
+                    linkedRefunds = outcome.refundsLinked,
+                    skippedDuplicates = outcome.duplicates,
+                    ignored = outcome.ignored,
+                )
+            }
+            persist()
+        }
+    }
+
+    /** 用户点了「放弃」：这张预览作废，账本不动 */
+    fun dismissImport(blockId: String) {
+        updateImportBlock(blockId) { if (it.imported) it else it.copy(dismissed = true) }
+        persist()
+    }
+
+    private fun updateImportBlock(blockId: String, transform: (Block.Import) -> Block.Import) {
+        transformImports { if (it.id == blockId) transform(it) else it }
+    }
+
+    private fun transformImports(transform: (Block.Import) -> Block.Import) {
+        val messages = _state.value.messages
+        var changed = false
+        val next = messages.map { msg ->
+            if (msg.blocks.none { it is Block.Import }) return@map msg
+            val blocks = msg.blocks.map { block ->
+                if (block is Block.Import) {
+                    val after = transform(block)
+                    if (after != block) changed = true
+                    after
+                } else {
+                    block
+                }
+            }
+            msg.copy(blocks = blocks)
+        }
+        if (changed) _state.value = _state.value.copy(messages = next)
     }
 
     suspend fun testConnection(): String? = llm.ping(settingsStore.state.value)
@@ -663,69 +799,160 @@ class AiEngine(
      * 同时转圈，人根本看不出它到底在干什么。慢一点、看得清，比快一点、看不懂强。
      */
     private suspend fun executeTools(replyId: String, calls: List<WireToolCall>, tools: List<AiTool>) {
-        for (call in calls) {
-            val name = call.function.name
-            val tool = tools.firstOrNull { it.name == name }
-            val args = runCatching {
-                Json.parseToJsonElement(call.function.arguments).let { it as? JsonObject }
-            }.getOrNull() ?: JsonObject(emptyMap())
+        activeReplyId = replyId
+        try {
+            for (call in calls) {
+                val name = call.function.name
+                val args = runCatching {
+                    Json.parseToJsonElement(call.function.arguments).let { it as? JsonObject }
+                }.getOrNull() ?: JsonObject(emptyMap())
 
-            if (tool == null) {
-                // 模型编了个不存在的工具：告诉它，让它改，不要当场崩
+                // 提问走专门的通道：要弹面板、等用户回答，再接着跑
+                if (name == AskTool.NAME) {
+                    executeAsk(replyId, call, args)
+                    continue
+                }
+
+                val tool = tools.firstOrNull { it.name == name }
+                if (tool == null) {
+                    // 模型编了个不存在的工具：告诉它，让它改，不要当场崩
+                    appendBlock(
+                        replyId,
+                        Block.Tool(
+                            id = call.id,
+                            name = name,
+                            title = name,
+                            args = call.function.arguments,
+                            result = "没有这个工具",
+                            state = ToolState.FAILED,
+                        ),
+                    )
+                    wireHistory += WireMessage(
+                        role = "tool",
+                        content = "没有名为 $name 的工具，可用的是：" + tools.joinToString("、") { it.name },
+                        tool_call_id = call.id,
+                    )
+                    continue
+                }
+
                 val index = appendBlock(
                     replyId,
-                    Block.Tool(
-                        id = call.id,
-                        name = name,
-                        title = name,
-                        args = call.function.arguments,
-                        result = "没有这个工具",
-                        state = ToolState.FAILED,
-                    ),
+                    Block.Tool(id = call.id, name = name, title = stepTitle(tool, args), args = call.function.arguments),
                 )
-                updateBlock(replyId, index) { it }
-                wireHistory += WireMessage(role = "tool", content = "没有名为 $name 的工具，可用的是：" +
-                    tools.joinToString("、") { it.name }, tool_call_id = call.id)
-                continue
-            }
+                _state.value = _state.value.copy(
+                    phase = AiState.Phase.ACTING,
+                    activity = activityText(tool),
+                )
 
-            val index = appendBlock(
-                replyId,
-                Block.Tool(id = call.id, name = name, title = stepTitle(tool, args), args = call.function.arguments),
-            )
-            _state.value = _state.value.copy(
-                phase = AiState.Phase.ACTING,
-                activity = activityText(tool),
-            )
+                val started = System.currentTimeMillis()
+                val result = try {
+                    // 写账本要落盘，别在主线程干
+                    withContext(Dispatchers.IO) { tool.run(args, ctx) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    ToolResult.Fail(e.message ?: "工具执行失败")
+                }
+                val millis = System.currentTimeMillis() - started
 
-            val started = System.currentTimeMillis()
-            val result = try {
-                // 写账本要落盘，别在主线程干
-                withContext(Dispatchers.IO) { tool.run(args, ctx) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                ToolResult.Fail(e.message ?: "工具执行失败")
+                val text = when (result) {
+                    is ToolResult.Ok -> result.text
+                    is ToolResult.Fail -> "错误：${result.text}"
+                }
+                updateBlock(replyId, index) { block ->
+                    (block as? Block.Tool)?.copy(
+                        state = if (result is ToolResult.Ok) ToolState.DONE else ToolState.FAILED,
+                        result = text.take(12000),
+                        summary = when (result) {
+                            is ToolResult.Ok -> result.summary.ifBlank { "完成" }
+                            is ToolResult.Fail -> result.text.take(40)
+                        },
+                        millis = millis,
+                    ) ?: block
+                }
+                wireHistory += WireMessage(role = "tool", content = text.take(12000), tool_call_id = call.id)
+                // 工具在 IO 线程里整理好的账单预览卡，回到主线程挂进这条回复
+                flushStagedImports(replyId)
             }
-            val millis = System.currentTimeMillis() - started
-
-            val text = when (result) {
-                is ToolResult.Ok -> result.text
-                is ToolResult.Fail -> "错误：${result.text}"
-            }
-            updateBlock(replyId, index) { block ->
-                (block as? Block.Tool)?.copy(
-                    state = if (result is ToolResult.Ok) ToolState.DONE else ToolState.FAILED,
-                    result = text.take(12000),
-                    summary = when (result) {
-                        is ToolResult.Ok -> result.summary.ifBlank { "完成" }
-                        is ToolResult.Fail -> result.text.take(40)
-                    },
-                    millis = millis,
-                ) ?: block
-            }
-            wireHistory += WireMessage(role = "tool", content = text.take(12000), tool_call_id = call.id)
+        } finally {
+            activeReplyId = null
         }
+    }
+
+    /**
+     * 跑一次 ask_user_question：把问答卡挂进回复、状态里挂上待回答的提问（界面据此弹底部面板），
+     * 然后挂起等用户点了选项再继续。用户跳过 / 停掉时也会走到 finally 把卡收好。
+     */
+    private suspend fun executeAsk(replyId: String, call: WireToolCall, args: JsonObject) {
+        val questions = AskTool.parseQuestions(args)
+        if (questions.isEmpty()) {
+            appendBlock(
+                replyId,
+                Block.Tool(
+                    id = call.id,
+                    name = call.function.name,
+                    title = "问你一件事",
+                    args = call.function.arguments,
+                    result = AskTool.BAD_FORMAT_TEXT,
+                    state = ToolState.FAILED,
+                    summary = "问题格式不对",
+                ),
+            )
+            wireHistory += WireMessage(role = "tool", content = AskTool.BAD_FORMAT_TEXT, tool_call_id = call.id)
+            return
+        }
+        val askId = call.id.ifBlank { nextId("ask") }
+        val blockIndex = appendBlock(replyId, Block.Ask(id = askId, questions = questions))
+        val deferred = CompletableDeferred<AskReply?>()
+        askReply = deferred
+        val pending = PendingAsk(id = askId, replyId = replyId, blockIndex = blockIndex, questions = questions)
+        pendingAsk = pending
+        _state.value = _state.value.copy(phase = AiState.Phase.WAITING, activity = "等你选一下…", ask = pending)
+        var resolved = false
+        try {
+            val reply = deferred.await()
+            if (reply == null || reply.skipped) {
+                updateBlock(replyId, blockIndex) { (it as? Block.Ask)?.copy(skipped = true) ?: it }
+                wireHistory += WireMessage(role = "tool", content = AskTool.SKIPPED_TEXT, tool_call_id = call.id)
+            } else {
+                updateBlock(replyId, blockIndex) { (it as? Block.Ask)?.copy(answers = reply.answers) ?: it }
+                wireHistory += WireMessage(
+                    role = "tool",
+                    content = AskTool.formatAnswers(questions, reply.answers),
+                    tool_call_id = call.id,
+                )
+            }
+            resolved = true
+        } finally {
+            askReply = null
+            pendingAsk = null
+            if (!resolved) {
+                // 被停止 / 页面没了：问答卡收成「已跳过」，别在历史里挂着等回答
+                updateBlock(replyId, blockIndex) { (it as? Block.Ask)?.copy(skipped = true) ?: it }
+            }
+            if (_state.value.ask != null) _state.value = _state.value.copy(ask = null)
+        }
+        _state.value = _state.value.copy(phase = AiState.Phase.THINKING, activity = "")
+    }
+
+    /** 把工具整理好的导入预览卡挂进回复，同一轮里更早的待导入预览标记为「已被替换」 */
+    private fun flushStagedImports(replyId: String) {
+        val queued = synchronized(stagedQueue) { stagedQueue.toList().also { stagedQueue.clear() } }
+        if (queued.isEmpty()) return
+        val ids = queued.map { it.id }.toSet()
+        // 只在当前这条回复里替换旧的预览，前几轮的卡还能各自导入
+        updateReply(replyId) { msg ->
+            msg.copy(
+                blocks = msg.blocks.map { block ->
+                    if (block is Block.Import && !block.imported && !block.dismissed && block.id !in ids) {
+                        block.copy(superseded = true)
+                    } else {
+                        block
+                    }
+                },
+            )
+        }
+        queued.forEach { appendBlock(replyId, it) }
     }
 
     /* ------------------------------ 消息更新 ------------------------------ */
@@ -880,6 +1107,19 @@ class AiEngine(
                 "重复导入的副本用 archive=true。批量改分类用 recategorize。")
             appendLine("- 规则：list_rules 看、add_rule/update_rule/delete_rule 改。规则只在导入账单时生效，不会回头改已有账目。")
             appendLine("- 退款：refund_pending 看还没配上的，link_refund 把退款抵到某笔支出（金额只算一次）。")
+            appendLine("- **看表格 / 导入账单**：用户发来 Excel、CSV 这类表格附件（正文带【表格摘要】），或让你把某个文件整理成账单导入时：")
+            appendLine("  1. 先看摘要里的表头、前几行和列概况，判断每列是什么、表头在第几行。")
+            appendLine("  2. **拿不准就问，别猜**：用 ask_user_question 弹出底部选择面板（每个问题 2~5 个能直接点的具体选项）。" +
+                "最该问的是：表头在哪一行、哪列是日期/时间、哪列是金额（还是支出/收入两列）、" +
+                "正数金额代表支出还是收入、收支列里各种取值（支出/收入/不计收支/转账…）怎么对应、" +
+                "金额单位是元还是分、哪些行不算账、分类列怎么对到账本现有分类、默认账户是什么。" +
+                "一次最多问 4 个最关键的；能从摘要明确判断的不要问。")
+            appendLine("  3. 问清楚后调用 stage_import 提交列映射（header_row / date_col / amount_col 等）；" +
+                "微信、支付宝、iCost 的原始导出可以直接 mode=auto。工具会在本地解析全部行并生成一张导入预览卡片。")
+            appendLine("  4. 如果 stage_import 报错（有行读不出、映射对不上）或结果不对，按提示调整映射或再问用户后重试；" +
+                "同一轮新的预览会替换旧的。")
+            appendLine("  5. 导入要由用户点卡片上的「导入」完成，你只是准备；告诉用户预览在下面、核对后点导入。" +
+                "**不要在正文里逐行抄表格**，也不要声称「已经导入好了」。")
             appendLine("- 账户改动用 list_accounts 找 [#短id]；分类用 list_categories。")
             appendLine("- 删是不可逆的：用户说得含糊（「把那个删了」）就先问清楚是哪一笔，不要猜。")
             appendLine("- **不要说自己拿不到数据**：项目金额、按项目筛账、账户余额、持仓、退款都有对应的工具，" +
@@ -944,6 +1184,8 @@ class AiEngine(
         tools += loadSkillTool(settings.skills)
         tools += WriteTools.all(ctx)
         tools += ItemTools.all(ctx)
+        tools += ImportTools.all(ctx)
+        tools += AskTool.tool()
         ctx.memory?.let { tools += MemoryTools.all(it) }
         tools += hub.tools(settings.mcpServers)
         return tools

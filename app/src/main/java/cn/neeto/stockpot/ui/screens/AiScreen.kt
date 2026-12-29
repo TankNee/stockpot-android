@@ -72,6 +72,7 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DonutLarge
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.TrendingUp
 import androidx.compose.material3.Icon
@@ -129,6 +130,9 @@ import cn.neeto.stockpot.ui.components.MarkdownText
 import cn.neeto.stockpot.ui.components.rememberHaptics
 import cn.neeto.stockpot.ui.components.PotCard
 import cn.neeto.stockpot.ui.components.PotSheet
+import cn.neeto.stockpot.ui.components.ai.AiAskCard
+import cn.neeto.stockpot.ui.components.ai.AiAskSheet
+import cn.neeto.stockpot.ui.components.ai.AiImportCard
 import cn.neeto.stockpot.ui.components.ai.AiProcessBar
 import cn.neeto.stockpot.ui.components.ai.AiReasoningText
 import cn.neeto.stockpot.ui.components.ai.AiToolCard
@@ -216,8 +220,14 @@ fun AiScreen(
     }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val att = AiFiles.importFile(context, uri)
-        if (att == null) onToast("这个文件读不了，先转成 txt / csv / md") else pending = pending + att
+        // 表格（xlsx / csv）走表格通道：原文件留在本地，模型只拿表头+样例摘要；
+        // 文本仍走文本通道。旧版 .xls 读不了，在提示里说清怎么办
+        val att = AiFiles.importAny(context, uri)
+        if (att == null) {
+            onToast("这个文件读不了。支持 xlsx / csv 表格和 txt / md 文本；旧版 .xls 请另存为 .xlsx")
+        } else {
+            pending = pending + att
+        }
     }
 
     Box(
@@ -250,6 +260,8 @@ fun AiScreen(
                     showUsage = settings.showUsage,
                     onRetry = { vm.ai.retry() },
                     onOpenImage = { viewer = it },
+                    onImport = { id -> vm.ai.importBlock(id) },
+                    onDismissImport = { id -> vm.ai.dismissImport(id) },
                 )
             }
         }
@@ -361,7 +373,7 @@ fun AiScreen(
             Text("加点什么", style = MaterialTheme.typography.titleLarge, color = LocalPotColors.current.ink)
             Spacer(Modifier.height(4.dp))
             Text(
-                "图片会先压到长边 1400 再发；文本文件直接读正文，压缩包和 pdf 读不了。",
+                "图片会先压到长边 1400 再发；表格只把表头和样例给模型，导入时在本机读原表；文本直接读正文。",
                 style = MaterialTheme.typography.labelSmall,
                 color = LocalPotColors.current.ink3,
                 lineHeight = 17.sp,
@@ -377,9 +389,18 @@ fun AiScreen(
                 },
             )
             SheetAction(
+                icon = Icons.Outlined.ReceiptLong,
+                label = "选一份表格（Excel / CSV）",
+                note = "银行流水、别的记账软件导出的表，AI 读表后整理成可导入的账单",
+                onClick = {
+                    attachSheet = false
+                    filePicker.launch("*/*")
+                },
+            )
+            SheetAction(
                 icon = Icons.Outlined.Description,
-                label = "选一个文件",
-                note = "txt、md、csv 这类能当文本读的",
+                label = "选一个文本文件",
+                note = "txt、md 这类文字；表格也从这里选也行",
                 onClick = {
                     attachSheet = false
                     filePicker.launch("*/*")
@@ -397,6 +418,16 @@ fun AiScreen(
             Spacer(Modifier.height(8.dp))
         }
     }
+
+    // AI 拿不准时的底部选择面板：开着的时候对话挂起，用户选完才继续往下跑
+    val asking = state.ask
+    if (asking != null) {
+        AiAskSheet(
+            request = asking,
+            onSubmit = { answers -> vm.ai.answerAsk(answers) },
+            onSkip = { vm.ai.skipAsk() },
+        )
+    }
 }
 
 /* ------------------------------ 消息流 ------------------------------ */
@@ -408,6 +439,8 @@ private fun AiTranscript(
     showUsage: Boolean,
     onRetry: () -> Unit,
     onOpenImage: (AiAttachment) -> Unit,
+    onImport: (String) -> Unit,
+    onDismissImport: (String) -> Unit,
 ) {
     val listState = rememberLazyListState()
     val last = state.messages.lastOrNull()
@@ -435,6 +468,8 @@ private fun AiTranscript(
                     // 只有最后一条还在跑的时候才显示打字点/光标，翻历史时不该有活的东西在闪
                     live = message.status == MsgStatus.STREAMING && message.id == last?.id,
                     onRetry = onRetry,
+                    onImport = onImport,
+                    onDismissImport = onDismissImport,
                 )
             }
         }
@@ -479,7 +514,7 @@ private fun AiUserBubble(message: ChatMessage, onOpenImage: (AiAttachment) -> Un
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = att.name,
+                    text = if (att.isTable && att.rows > 0) "${att.name} · ${att.rows} 行" else att.name,
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.ink3,
                     maxLines = 1,
@@ -510,6 +545,8 @@ private fun AiAssistantTurn(
     showUsage: Boolean,
     live: Boolean,
     onRetry: () -> Unit,
+    onImport: (String) -> Unit,
+    onDismissImport: (String) -> Unit,
 ) {
     val colors = LocalPotColors.current
     val blocks = message.blocks
@@ -518,10 +555,12 @@ private fun AiAssistantTurn(
     // 堆在顶上、所有正文并成一块。pi agent 那种时间线也是这个形状。
     val lastTextIndex = blocks.indexOfLast { it is Block.Text }
     val finalText = (blocks.getOrNull(lastTextIndex) as? Block.Text)?.text.orEmpty()
-    val process = if (lastTextIndex >= 0) {
-        blocks.filterIndexed { index, _ -> index != lastTextIndex }
-    } else {
-        blocks
+    // 问答卡与导入预览卡是「要人参与」的，不跟着过程折叠：
+    // 折起来之后用户既看不到自己答过什么，也找不到点导入的按钮
+    val asks = blocks.filterIsInstance<Block.Ask>()
+    val imports = blocks.filterIsInstance<Block.Import>()
+    val process = blocks.filterIndexed { index, block ->
+        index != lastTextIndex && block !is Block.Ask && block !is Block.Import
     }
 
     val tools = process.filterIsInstance<Block.Tool>()
@@ -587,6 +626,15 @@ private fun AiAssistantTurn(
             }
         }
 
+        if (asks.isNotEmpty()) {
+            Column(
+                modifier = Modifier.padding(top = if (process.isEmpty()) 0.dp else 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                asks.forEach { AiAskCard(it) }
+            }
+        }
+
         if (live && blocks.isEmpty()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -621,6 +669,21 @@ private fun AiAssistantTurn(
                     large = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
+        }
+
+        if (imports.isNotEmpty()) {
+            Column(
+                modifier = Modifier.padding(top = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                imports.forEach { block ->
+                    AiImportCard(
+                        block = block,
+                        onImport = onImport,
+                        onDismiss = onDismissImport,
+                    )
+                }
             }
         }
 
@@ -1330,7 +1393,13 @@ private fun AttachmentChip(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (!att.isImage && att.chars > 0) {
+            if (att.isTable && att.rows > 0) {
+                Text(
+                    text = "${att.rows} 行 · 表格",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.ink3,
+                )
+            } else if (!att.isImage && att.chars > 0) {
                 Text(
                     text = "${att.chars} 字",
                     style = MaterialTheme.typography.labelSmall,

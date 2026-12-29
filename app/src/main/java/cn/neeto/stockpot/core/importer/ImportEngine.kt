@@ -237,9 +237,11 @@ object ImportEngine {
                 else -> row.amount
             }
 
+            // 行里带的分类（iCost 导出、AI 读表映射）只有对得上账本已有分类时才直接用，
+            // 对不上就当没给，照旧走规则 / 猜测——不会凭空多出一个用户不认识的分类
+            val rowCategory = row.category.takeIf { it.isNotEmpty() && ledger.categories.any { c -> c.path == it } }.orEmpty()
             val category = when {
-                bill.source == Source.ICOST && row.category.isNotEmpty() &&
-                    ledger.categories.any { it.path == row.category } -> row.category
+                rowCategory.isNotEmpty() -> rowCategory
                 bill.source == Source.ICOST -> Categorize.matchRule(ledger.rules, ledger.categories, row.haystack, row.kind)
                     ?.category ?: if (row.kind == Kind.TRANSFER) "转账" else "其他"
                 row.kind == Kind.TRANSFER -> "转账"
